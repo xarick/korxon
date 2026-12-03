@@ -1,0 +1,85 @@
+# Production uchun. Lokal ishlab chiqishda Docker kerak emas: make setup && make dev
+name: korxon
+
+x-backend-env: &backend-env
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-korxon}:${POSTGRES_PASSWORD:-korxon}@db:5432/${POSTGRES_DB:-korxon}
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-korxon}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-korxon}
+      POSTGRES_DB: ${POSTGRES_DB:-korxon}
+    # Baza tashqariga ochilmaydi — faqat backend konteynerlari ulanadi
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    <<: *backend-env
+    # Biriktirilgan fayllar (vazifa, e'lon, ariza)
+    volumes:
+      - storage_data:/app/storage
+    depends_on:
+      db:
+        condition: service_healthy
+    command: >
+      sh -c "alembic upgrade head &&
+             python -m app.cli seed &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'"
+
+  # TELEGRAM_BOT_TOKEN bo'sh bo'lsa, bot xabar yozib to'xtaydi
+  bot:
+    build: ./backend
+    restart: on-failure
+    <<: *backend-env
+    depends_on:
+      - backend
+    command: python -m app.bot
+
+  # Kunlik zaxira nusxa: ./backups/korxon-<vaqt>.tar (baza + biriktirilgan fayllar).
+  # Qo'lda: make docker-backup · tiklash: make docker-restore f=backups/<fayl>.tar
+  backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:-korxon}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-korxon}
+      PGDATABASE: ${POSTGRES_DB:-korxon}
+      TZ: ${TZ:-Asia/Tashkent}
+      BACKUP_TIME: ${BACKUP_TIME:-03:00}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./backups:/backups
+      - storage_data:/storage
+      - ./deploy/backup:/scripts:ro
+    entrypoint: ["/scripts/backup.sh"]
+    command: ["--daily"]
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:80"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
+  storage_data:
