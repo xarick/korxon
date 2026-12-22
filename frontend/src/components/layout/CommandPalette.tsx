@@ -7,7 +7,6 @@ import { useNavigate } from 'react-router'
 import { useEmployees } from '@/api/resources'
 import { Avatar, Spinner } from '@/components/ui'
 import { cn, positionTitle } from '@/lib/utils'
-import { useCan } from '@/stores/auth'
 
 import { useNav, usePalette } from './nav'
 
@@ -25,7 +24,6 @@ export function CommandPalette() {
   const { t } = useTranslation()
   const open = usePalette((s) => s.open)
   const navigate = useNavigate()
-  const can = useCan()
   const groups = useNav()
   const [query, setQuery] = useState('')
   const [debounced, setDebounced] = useState('')
@@ -54,7 +52,6 @@ export function CommandPalette() {
     const q = query.trim().toLowerCase()
     const pages = groups
       .flatMap((g) => g.items)
-      .filter((i) => !i.perm || can(i.perm))
       .filter((i) => !q || i.label.toLowerCase().includes(q))
       .map((i) => ({ key: `page:${i.to}`, label: i.label, icon: i.icon, to: i.to, hint: t('palette.page') }))
     const employees =
@@ -68,7 +65,7 @@ export function CommandPalette() {
           }))
         : []
     return [...pages, ...employees]
-  }, [groups, can, query, debounced, people, t])
+  }, [groups, query, debounced, people, t])
 
   if (!open) return null
 

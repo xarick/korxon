@@ -3,8 +3,8 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 
-import { useCandidates } from '@/api/resources'
-import { Avatar, Badge, Button, Card, EmptyState, ErrorState, Input, PageHeader, Pagination, Select, Spinner } from '@/components/ui'
+import { useCandidates, useVacancies } from '@/api/resources'
+import { Avatar, Badge, Button, Card, EmptyState, ErrorState, Input, PageHeader, Pagination, Select, Spinner, Tabs } from '@/components/ui'
 import { errorMessage } from '@/lib/api'
 import { formatDate, formatDateTime } from '@/lib/utils'
 import type { CandidateStatus } from '@/types/api'
@@ -12,8 +12,29 @@ import type { CandidateStatus } from '@/types/api'
 import { CandidateForm } from './CandidateForm'
 import { CandidateModal } from './CandidateModal'
 import { CANDIDATE_STATUSES, CANDIDATE_TONE } from './meta'
+import { VacanciesTab } from './VacanciesTab'
 
 export default function CandidatesPage() {
+  const { t } = useTranslation()
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') === 'vacancies' ? 'vacancies' : 'candidates'
+  return (
+    <>
+      <PageHeader title={t('candidates.title')} description={t('candidates.subtitle')} />
+      <Tabs
+        value={tab}
+        onChange={(v) => setParams(v === 'vacancies' ? { tab: v } : {})}
+        tabs={[
+          { value: 'candidates', label: t('candidates.title') },
+          { value: 'vacancies', label: t('candidates.vacancies') },
+        ]}
+      />
+      {tab === 'vacancies' ? <VacanciesTab onShow={(id) => setParams({ vacancy: String(id) })} /> : <CandidatesTab />}
+    </>
+  )
+}
+
+function CandidatesTab() {
   const { t } = useTranslation()
   const [params, setParams] = useSearchParams()
   const [search, setSearch] = useState('')
@@ -22,7 +43,9 @@ export default function CandidatesPage() {
   const [page, setPage] = useState(1)
   const [creating, setCreating] = useState(false)
   const openId = Number(params.get('open')) || null
-  const { data, isLoading, isFetching, error, refetch } = useCandidates({ q, status, page })
+  const vacancyId = Number(params.get('vacancy')) || ''
+  const { data: vacancies = [] } = useVacancies()
+  const { data, isLoading, isFetching, error, refetch } = useCandidates({ q, status, vacancy_id: vacancyId, page })
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -41,13 +64,8 @@ export default function CandidatesPage() {
 
   return (
     <>
-      <PageHeader
-        title={t('candidates.title')}
-        description={t('candidates.subtitle')}
-        actions={<Button icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>{t('candidates.add')}</Button>}
-      />
       <Card>
-        <div className="grid gap-3 border-b border-slate-100 p-4 sm:grid-cols-[2fr_1fr]">
+        <div className="grid gap-3 border-b border-slate-100 p-4 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_auto]">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" />
             <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('candidates.search')} className="pl-9" />
@@ -56,6 +74,22 @@ export default function CandidatesPage() {
             <option value="">{t('common.all')}</option>
             {CANDIDATE_STATUSES.map((s) => <option key={s} value={s}>{t(`candidates.status.${s}`)}</option>)}
           </Select>
+          <Select
+            value={vacancyId}
+            aria-label={t('candidates.vacancy')}
+            onChange={(e) => {
+              setParams((p) => {
+                if (e.target.value) p.set('vacancy', e.target.value)
+                else p.delete('vacancy')
+                return p
+              })
+              setPage(1)
+            }}
+          >
+            <option value="">{t('candidates.all_vacancies')}</option>
+            {vacancies.map((v) => <option key={v.id} value={v.id}>{v.title}</option>)}
+          </Select>
+          <Button icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>{t('candidates.add')}</Button>
         </div>
         {isLoading ? (
           <div className="flex justify-center py-16"><Spinner className="size-7" /></div>
@@ -64,8 +98,8 @@ export default function CandidatesPage() {
         ) : !data?.items.length ? (
           <EmptyState
             icon={<UserSearch className="size-6" />}
-            title={q || status ? t('common.nothing_found') : t('candidates.empty')}
-            description={q || status ? undefined : t('candidates.empty_hint')}
+            title={q || status || vacancyId ? t('common.nothing_found') : t('candidates.empty')}
+            description={q || status || vacancyId ? undefined : t('candidates.empty_hint')}
           />
         ) : (
           <div className={isFetching ? 'opacity-60' : undefined}>
@@ -88,7 +122,7 @@ export default function CandidatesPage() {
                           <Avatar name={c.full_name} size="sm" />
                           <div className="min-w-0">
                             <p className="truncate font-medium text-slate-900">{c.full_name}</p>
-                            <p className="truncate text-xs text-slate-500">{c.position_title || [c.phone, c.email].filter(Boolean).join(' · ')}</p>
+                            <p className="truncate text-xs text-slate-500">{c.vacancy?.title || c.position_title || [c.phone, c.email].filter(Boolean).join(' · ')}</p>
                           </div>
                         </div>
                       </td>
@@ -114,7 +148,7 @@ export default function CandidatesPage() {
           </div>
         )}
       </Card>
-      {creating && <CandidateForm onClose={() => setCreating(false)} onSaved={(id) => open(id)} />}
+      {creating && <CandidateForm vacancyId={vacancyId || undefined} onClose={() => setCreating(false)} onSaved={(id) => open(id)} />}
       {openId && <CandidateModal id={openId} onClose={() => open(null)} />}
     </>
   )

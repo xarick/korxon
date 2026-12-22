@@ -6,7 +6,9 @@ Bosqichlar:
 2. Ta'til, kasallik, safar va boshqalar — HR (`requests.manage`);
    xarajat va avans — moliya (`requests.finance`).
 
-`requests.manage` rahbar bosqichini ham hal qila oladi (rahbar ta'tilda bo'lsa).
+`requests.manage` rahbar bosqichini ham hal qila oladi. Rahbar ta'tilga chiqayotganda
+o'rinbosar tayinlashi mumkin (`ApprovalDelegation`): u shu muddatda faqat rahbar bosqichini
+hal qiladi, HR va moliya ruxsatlari o'tmaydi.
 O'z arizasini hech kim tasdiqlay olmaydi.
 """
 
@@ -25,22 +27,27 @@ from app.core.i18n import t
 from app.core.permissions import Perm, Role
 from app.core.schemas import PageParams, make_page, paginate
 from app.modules.access.service import users_with_permission
-from app.modules.attendance.calendar import WorkCalendar
+from app.modules.attendance.calendar import WorkCalendar, load_rules
 from app.modules.employees.models import Employee
 from app.modules.notifications import service as notifications
 from app.modules.notifications.models import Notification
 from app.modules.organization.models import Organization
 from app.modules.organization.tree import department_heads, department_subtree
 from app.modules.requests.models import (
+    ApprovalDelegation,
     ApprovalStage,
     ApprovalStatus,
     EmployeeRequest,
     RequestApproval,
     RequestStatus,
     RequestType,
+    VacationAdjustment,
 )
 from app.modules.requests.schemas import (
     CalendarEntry,
+    DelegationCreate,
+    EmployeeVacation,
+    EmployeeVacationUpdate,
     RequestCreate,
     RequestDetail,
     RequestRead,
@@ -70,7 +77,11 @@ STAGE_PERM: dict[ApprovalStage, Perm] = {
     ApprovalStage.FINANCE: Perm.REQUESTS_FINANCE,
 }
 
-LOAD = (joinedload(EmployeeRequest.requester), joinedload(EmployeeRequest.department))
+LOAD = (
+    joinedload(EmployeeRequest.requester),
+    joinedload(EmployeeRequest.department),
+    joinedload(EmployeeRequest.cancelled_by),
+)
 LOAD_DETAIL = (
     *LOAD,
     selectinload(EmployeeRequest.approvals).options(
@@ -88,15 +99,39 @@ def final_stage(kind: RequestType) -> ApprovalStage:
 # ── Kim nimani ko'radi va hal qiladi ──
 
 
+async def org_today(session: AsyncSession) -> date:
+    """Tashkilot vaqt mintaqasidagi bugungi sana."""
+    return utcnow().astimezone((await load_rules(session)).tz).date()
+
+
 @dataclass(frozen=True)
 class Viewer:
     user_id: int
     manage: bool
     finance: bool
+    # O'zi va hozir o'rniga ishlayotgan rahbarlari: ularning bosqichini hal qila oladi
+    acting_as: frozenset[int]
+    today: date
 
     @classmethod
-    def of(cls, user: User) -> "Viewer":
-        return cls(user.id, user.can(Perm.REQUESTS_MANAGE), user.can(Perm.REQUESTS_FINANCE))
+    async def of(cls, session: AsyncSession, user: User) -> "Viewer":
+        today = await org_today(session)
+        delegators = await session.scalars(
+            select(ApprovalDelegation.user_id)
+            .join(User, User.id == ApprovalDelegation.user_id)
+            .where(
+                ApprovalDelegation.deputy_id == user.id,
+                ApprovalDelegation.start_date <= today,
+                ApprovalDelegation.end_date >= today,
+            )
+        )
+        return cls(
+            user.id,
+            user.can(Perm.REQUESTS_MANAGE),
+            user.can(Perm.REQUESTS_FINANCE),
+            frozenset({user.id, *delegators}),
+            today,
+        )
 
     def visible(self) -> ColumnElement[bool]:
         if self.manage:
@@ -106,7 +141,7 @@ class Viewer:
             exists().where(
                 RequestApproval.request_id == EmployeeRequest.id,
                 or_(
-                    RequestApproval.approver_id == self.user_id,
+                    RequestApproval.approver_id.in_(self.acting_as),
                     RequestApproval.decided_by_id == self.user_id,
                 ),
             ),
@@ -120,12 +155,15 @@ class Viewer:
             self.manage
             or req.requester_id == self.user_id
             or (self.finance and req.type in MONEY_TYPES)
-            or any(self.user_id in (a.approver_id, a.decided_by_id) for a in req.approvals)
+            or any(
+                a.approver_id in self.acting_as or a.decided_by_id == self.user_id
+                for a in req.approvals
+            )
         )
 
     def can_decide_stage(self, approval: RequestApproval) -> bool:
         if approval.stage == ApprovalStage.MANAGER:
-            return approval.approver_id == self.user_id or self.manage
+            return approval.approver_id in self.acting_as or self.manage
         return self.manage if approval.stage == ApprovalStage.HR else self.finance
 
     def can_decide(self, req: EmployeeRequest) -> bool:
@@ -136,12 +174,24 @@ class Viewer:
             and self.can_decide_stage(current)
         )
 
+    def can_cancel(self, req: EmployeeRequest) -> bool:
+        """Kutayotganini egasi qaytarib oladi. Tasdiqlanganini: egasi — boshlanishidan oldin,
+        HR (yoki pul arizasida moliya) — istalgan payt, lekin o'zinikini emas."""
+        own = req.requester_id == self.user_id
+        if req.status == RequestStatus.PENDING:
+            return own
+        if req.status != RequestStatus.APPROVED:
+            return False
+        if own:
+            return req.start_date is not None and req.start_date > self.today
+        return self.finance if req.type in MONEY_TYPES else self.manage
+
     def awaiting(self) -> ColumnElement[bool]:
         """SQL: ariza hozir shu foydalanuvchining qaroriga muhtoj."""
         stage_conditions = [
             and_(
                 RequestApproval.stage == ApprovalStage.MANAGER,
-                RequestApproval.approver_id == self.user_id if not self.manage else true(),
+                RequestApproval.approver_id.in_(self.acting_as) if not self.manage else true(),
             ),
             and_(RequestApproval.stage == ApprovalStage.HR, true() if self.manage else false()),
             and_(
@@ -172,7 +222,7 @@ def serialize(req: EmployeeRequest, viewer: Viewer, detail: bool = False) -> Req
     current = current_approval(req)
     data.current_stage = current.stage if current else None
     data.can_decide = viewer.can_decide(req)
-    data.can_cancel = req.requester_id == viewer.user_id and req.status == RequestStatus.PENDING
+    data.can_cancel = viewer.can_cancel(req)
     return data
 
 
@@ -190,7 +240,7 @@ class RequestFilters:
 async def list_requests(
     session: AsyncSession, user: User, f: RequestFilters, params: PageParams
 ) -> dict:
-    viewer = Viewer.of(user)
+    viewer = await Viewer.of(session, user)
     stmt = select(EmployeeRequest).options(*LOAD_DETAIL)
     if f.scope == "mine":
         stmt = stmt.where(EmployeeRequest.requester_id == user.id)
@@ -230,7 +280,7 @@ async def _load(session: AsyncSession, request_id: int, lock: bool = False) -> E
 
 
 async def get_request(session: AsyncSession, user: User, request_id: int) -> RequestDetail:
-    viewer = Viewer.of(user)
+    viewer = await Viewer.of(session, user)
     req = await _load(session, request_id)
     if not viewer.can_view(req):
         raise NotFound()
@@ -239,7 +289,7 @@ async def get_request(session: AsyncSession, user: User, request_id: int) -> Req
 
 async def awaiting_count(session: AsyncSession, user: User) -> int:
     """Menyudagi raqam: qarorimni kutayotgan arizalar."""
-    viewer = Viewer.of(user)
+    viewer = await Viewer.of(session, user)
     count = await session.scalar(
         select(func.count()).select_from(EmployeeRequest).where(viewer.awaiting())
     )
@@ -258,6 +308,14 @@ async def vacation_days_per_year(session: AsyncSession) -> int:
 
 
 async def vacation_balance(session: AsyncSession, user_id: int, year: int) -> VacationBalance:
+    """Qoldiq = yillik kunlar (shaxsiy yoki umumiy) + o'tgan yildan qolgani − ishlatilgani."""
+    employee = await session.scalar(select(Employee).where(Employee.user_id == user_id))
+    return await _balance(session, employee, user_id, year)
+
+
+async def _balance(
+    session: AsyncSession, employee: Employee | None, user_id: int | None, year: int
+) -> VacationBalance:
     rows = await session.execute(
         select(EmployeeRequest.status, func.coalesce(func.sum(EmployeeRequest.days), 0))
         .where(
@@ -269,16 +327,134 @@ async def vacation_balance(session: AsyncSession, user_id: int, year: int) -> Va
         .group_by(EmployeeRequest.status)
     )
     sums = {status: int(total) for status, total in rows.all()}
-    entitled = await vacation_days_per_year(session)
+    base = (employee.vacation_days if employee else None) or await vacation_days_per_year(session)
+    adjustment = await _adjustment(session, employee.id, year) if employee else None
+    carried = adjustment.days if adjustment else 0
+    entitled = max(base + carried, 0)
     used = sums.get(RequestStatus.APPROVED, 0)
     pending = sums.get(RequestStatus.PENDING, 0)
     return VacationBalance(
         year=year,
         entitled=entitled,
+        base=base,
+        carried=carried,
         used=used,
         pending=pending,
         remaining=max(entitled - used - pending, 0),
     )
+
+
+async def _adjustment(
+    session: AsyncSession, employee_id: int, year: int
+) -> VacationAdjustment | None:
+    return await session.scalar(
+        select(VacationAdjustment).where(
+            VacationAdjustment.employee_id == employee_id, VacationAdjustment.year == year
+        )
+    )
+
+
+async def _employee(session: AsyncSession, employee_id: int) -> Employee:
+    employee = await session.get(Employee, employee_id)
+    if employee is None or employee.deleted_at is not None:
+        raise NotFound()
+    return employee
+
+
+async def employee_vacation(session: AsyncSession, employee_id: int, year: int) -> EmployeeVacation:
+    """HR uchun: xodimning ta'til hisobi."""
+    employee = await _employee(session, employee_id)
+    balance = await _balance(session, employee, employee.user_id, year)
+    previous = await _balance(session, employee, employee.user_id, year - 1)
+    adjustment = await _adjustment(session, employee_id, year)
+    return EmployeeVacation(
+        **balance.model_dump(),
+        vacation_days=employee.vacation_days,
+        default_days=await vacation_days_per_year(session),
+        note=adjustment.note if adjustment else None,
+        previous_remaining=previous.remaining,
+    )
+
+
+async def save_employee_vacation(
+    session: AsyncSession, employee_id: int, data: EmployeeVacationUpdate
+) -> None:
+    employee = await _employee(session, employee_id)
+    employee.vacation_days = data.vacation_days
+    # Ikki HR bir vaqtda saqlasa, yozuv ikkilanmasin
+    await session.execute(select(Employee.id).where(Employee.id == employee_id).with_for_update())
+    adjustment = await _adjustment(session, employee_id, data.year)
+    if adjustment is None:
+        if not data.carried and not data.note:
+            return
+        adjustment = VacationAdjustment(employee_id=employee_id, year=data.year)
+        session.add(adjustment)
+    adjustment.days = data.carried
+    adjustment.note = data.note
+
+
+# ── O'rinbosar ──
+
+
+async def list_delegations(session: AsyncSession, user: User) -> list[ApprovalDelegation]:
+    """Men tayinlagan va menga berilgan, hali tugamagan o'rinbosarliklar."""
+    today = await org_today(session)
+    return list(
+        await session.scalars(
+            select(ApprovalDelegation)
+            .options(joinedload(ApprovalDelegation.user), joinedload(ApprovalDelegation.deputy))
+            .where(
+                or_(
+                    ApprovalDelegation.user_id == user.id,
+                    ApprovalDelegation.deputy_id == user.id,
+                ),
+                ApprovalDelegation.end_date >= today,
+            )
+            .order_by(ApprovalDelegation.start_date, ApprovalDelegation.id)
+        )
+    )
+
+
+async def create_delegation(
+    session: AsyncSession, user: User, data: DelegationCreate
+) -> list[Notification]:
+    if data.end_date < data.start_date or data.end_date < await org_today(session):
+        raise BadRequest("request.invalid_period")
+    deputy = await session.get(User, data.deputy_id)
+    if deputy is None or not deputy.is_active or deputy.id == user.id:
+        raise BadRequest("request.invalid_deputy")
+    session.add(ApprovalDelegation(user_id=user.id, **data.model_dump()))
+    return await notifications.notify(
+        session,
+        [deputy],
+        "delegation_created",
+        link="/requests?tab=approvals",
+        name=user.full_name,
+        period=f"{data.start_date:%d.%m.%Y} – {data.end_date:%d.%m.%Y}",
+    )
+
+
+async def delete_delegation(session: AsyncSession, user: User, delegation_id: int) -> None:
+    delegation = await session.get(ApprovalDelegation, delegation_id)
+    if delegation is None or delegation.user_id != user.id:
+        raise NotFound()
+    await session.delete(delegation)
+
+
+async def _with_deputies(session: AsyncSession, approver: User) -> list[User]:
+    """Rahbar va uning hozirgi o'rinbosarlari."""
+    today = await org_today(session)
+    deputies = await session.scalars(
+        select(User)
+        .join(ApprovalDelegation, ApprovalDelegation.deputy_id == User.id)
+        .where(
+            ApprovalDelegation.user_id == approver.id,
+            ApprovalDelegation.start_date <= today,
+            ApprovalDelegation.end_date >= today,
+        )
+        .distinct()
+    )
+    return [approver, *deputies]
 
 
 # ── Yuborish ──
@@ -398,12 +574,12 @@ async def create_request(
 # ── Qaror ──
 
 
-async def _stage_recipients(
+async def stage_recipients(
     session: AsyncSession, req: EmployeeRequest, approval: RequestApproval
 ) -> list[User]:
     if approval.approver_id:
         approver = await session.get(User, approval.approver_id)
-        users = [approver] if approver else []
+        users = await _with_deputies(session, approver) if approver else []
     else:
         users = await users_with_permission(session, STAGE_PERM[approval.stage])
         # Super admin hamma narsani qila oladi, lekin bosqichning asl egalari bo'lsa
@@ -453,7 +629,7 @@ async def _notify_stage(session: AsyncSession, req: EmployeeRequest) -> list[Not
     current = current_approval(req)
     if current is None:
         return []
-    users = await _stage_recipients(session, req, current)
+    users = await stage_recipients(session, req, current)
     return await _notify(session, users, "request_pending", req, action=f"request:{req.id}")
 
 
@@ -461,7 +637,7 @@ async def decide(
     session: AsyncSession, user: User, request_id: int, approve: bool, comment: str | None
 ) -> tuple[EmployeeRequest, list[Notification]]:
     """Joriy bosqich bo'yicha qaror. Oxirgi bosqich tasdiqlansa — ariza tasdiqlanadi."""
-    viewer = Viewer.of(user)
+    viewer = await Viewer.of(session, user)
     req = await _load(session, request_id, lock=True)
     if not viewer.can_view(req) and not viewer.can_decide(req):
         raise NotFound()
@@ -503,20 +679,50 @@ async def decide(
     return await _load(session, req.id), sent
 
 
-async def cancel(session: AsyncSession, user: User, request_id: int) -> EmployeeRequest:
-    """Ariza egasi ko'rib chiqilayotgan arizani qaytarib oladi."""
+async def cancel(
+    session: AsyncSession, user: User, request_id: int, reason: str | None = None
+) -> tuple[EmployeeRequest, list[Notification]]:
+    """Arizani bekor qiladi. Tasdiqlangan ta'til bekor bo'lsa, kunlar qoldiqqa qaytadi."""
+    viewer = await Viewer.of(session, user)
     req = await _load(session, request_id, lock=True)
-    if req.requester_id != user.id:
+    if not viewer.can_view(req):
         raise NotFound()
-    if req.status != RequestStatus.PENDING:
-        raise BadRequest("request.already_decided")
+    if not viewer.can_cancel(req):
+        if req.status in (RequestStatus.PENDING, RequestStatus.APPROVED) and (
+            req.requester_id != user.id
+        ):
+            raise Forbidden()
+        raise BadRequest("request.cannot_cancel")
+    own = req.requester_id == user.id
+    was_approved = req.status == RequestStatus.APPROVED
+    if not own and not reason:
+        raise BadRequest("request.comment_required")
     req.status = RequestStatus.CANCELLED
+    req.cancelled_by_id = user.id
+    req.cancel_reason = reason
     req.decided_at = utcnow()
     for a in req.approvals:
         if a.status in (ApprovalStatus.PENDING, ApprovalStatus.WAITING):
             a.status = ApprovalStatus.SKIPPED
     await session.flush()
-    return await _load(session, req.id)
+    req = await _load(session, req.id)
+    # HR bekor qilsa — egasiga, egasi tasdiqlanganini bekor qilsa — tasdiqlaganlarga xabar
+    if not own:
+        recipients = [req.requester]
+    elif was_approved:
+        recipients = [a.decided_by for a in req.approvals if a.decided_by]
+    else:
+        recipients = []
+    unique = {u.id: u for u in recipients if u.id != user.id}
+    sent = await _notify(
+        session,
+        list(unique.values()),
+        "request_cancelled",
+        req,
+        actor=user.full_name,
+        reason=reason or "—",
+    )
+    return req, sent
 
 
 # ── Kalendar ──

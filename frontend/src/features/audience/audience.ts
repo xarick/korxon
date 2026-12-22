@@ -30,7 +30,7 @@ export function useAudienceSummary() {
   const roleLabel = useRoleLabel()
   const can = useCan()
   // Auditoriya faqat boshqaruvchilarga ko'rsatiladi — boshqalar uchun ro'yxatlar so'ralmaydi
-  const manager = can('announcements.manage') || can('surveys.manage')
+  const manager = can('announcements.manage') || can('surveys.manage') || can('documents.manage') || can('knowledge.manage')
   const { data: departments = [] } = useDepartments(manager)
   const { data: groups = [] } = useGroups(manager)
   return (a: Audience | null | undefined) => {

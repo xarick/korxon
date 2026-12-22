@@ -107,6 +107,8 @@ class Employee(TimestampMixin, Base):
     rate: Mapped[Decimal | None] = mapped_column(Numeric(4, 2))  # stavka: 1.00, 0.50
     salary: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     salary_currency: Mapped[str | None] = mapped_column(String(3))
+    # Yillik ta'til kunlari (bo'sh — tashkilot bo'yicha umumiy qiymat)
+    vacation_days: Mapped[int | None] = mapped_column(SmallInteger)
     office_location: Mapped[str | None] = mapped_column(String(128))  # xona / kabinet
     dismissal_date: Mapped[date | None] = mapped_column(Date)
     dismissal_reason: Mapped[str | None] = mapped_column(Text)

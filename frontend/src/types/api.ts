@@ -1,5 +1,7 @@
 // Backend API tiplari (backend/app/modules/*/schemas.py bilan mos)
 
+import type { ModuleCode } from './modules'
+
 export type Language = 'uz' | 'ru'
 
 /** Tizim rollari. Admin o'zi yangi rollar yaratishi mumkin, shuning uchun foydalanuvchi roli — `string`. */
@@ -26,6 +28,12 @@ export type Permission =
   | 'assets.manage'
   | 'bookings.manage'
   | 'attendance.manage'
+  | 'documents.manage'
+  | 'onboarding.manage'
+  | 'knowledge.manage'
+  | 'helpdesk.manage'
+  | 'courses.manage'
+  | 'warehouse.manage'
   | 'audit.read'
   | 'access.manage'
 
@@ -61,6 +69,7 @@ export interface User {
   is_active: boolean
   telegram_linked: boolean
   email_notifications: boolean
+  totp_enabled: boolean
   telegram_username: string | null
   employee_id: number | null
   last_login_at: string | null
@@ -96,6 +105,23 @@ export interface Meta {
   telegram_enabled: boolean
   email_enabled: boolean
   telegram_bot_username: string | null
+  password_reset_enabled: boolean
+  /** Yoqilgan modullar */
+  modules: ModuleCode[]
+}
+
+export interface LoginSession {
+  id: string
+  user_agent: string | null
+  ip_address: string | null
+  started_at: string
+  last_used_at: string
+  is_current: boolean
+}
+
+export interface ReminderSettings {
+  enabled: boolean
+  hour: number
 }
 
 // ── Tuzilma ──
@@ -313,6 +339,26 @@ export interface DirectoryEntry {
 export type TaskStatus = 'todo' | 'in_progress' | 'review' | 'done'
 export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent'
 
+export type Recurrence = 'daily' | 'weekly' | 'monthly'
+
+export interface Project {
+  id: number
+  name: string
+  description: string | null
+  is_archived: boolean
+  owner: UserMini | null
+  members: UserMini[]
+  tasks_total: number
+  tasks_done: number
+  can_edit: boolean
+}
+
+export interface ChecklistItem {
+  id: number
+  text: string
+  is_done: boolean
+}
+
 export interface Task {
   id: number
   title: string
@@ -328,6 +374,11 @@ export interface Task {
   created_at: string
   updated_at: string
   comments_count: number
+  project: { id: number; name: string } | null
+  recurrence: Recurrence | null
+  watchers: UserMini[]
+  checklist_total: number
+  checklist_done: number
   can_edit: boolean
   can_move: boolean
 }
@@ -341,6 +392,7 @@ export interface TaskComment {
 
 export interface TaskDetail extends Task {
   comments: TaskComment[]
+  checklist: ChecklistItem[]
 }
 
 // ── RBAC ──
@@ -548,7 +600,41 @@ export interface AttemptView {
 
 // ── Nomzodlar ──
 
-export type CandidateStatus = 'new' | 'testing' | 'completed' | 'hired' | 'rejected'
+export type CandidateStatus = 'new' | 'testing' | 'completed' | 'interview' | 'offer' | 'hired' | 'rejected'
+export type VacancyStatus = 'open' | 'paused' | 'closed'
+export type InterviewResult = 'planned' | 'passed' | 'failed' | 'cancelled'
+
+export interface VacancyMini {
+  id: number
+  title: string
+  department_id: number | null
+  position_id: number | null
+}
+
+export interface Vacancy extends VacancyMini {
+  description: string | null
+  headcount: number
+  status: VacancyStatus
+  department: { id: number; name_uz: string; name_ru: string | null } | null
+  position: { id: number; title_uz: string; title_ru: string | null } | null
+  created_at: string
+  candidates_active: number
+  candidates_hired: number
+}
+
+export interface Interview {
+  id: number
+  scheduled_at: string
+  location: string | null
+  interviewer: UserMini | null
+  result: InterviewResult
+  rating: number | null
+  feedback: string | null
+}
+
+export interface MyInterview extends Interview {
+  candidate: { id: number; full_name: string; position_title: string | null; vacancy: VacancyMini | null }
+}
 
 export interface Candidate {
   id: number
@@ -564,12 +650,15 @@ export interface Candidate {
   access_closed_at: string | null
   last_login_at: string | null
   created_at: string
+  vacancy: VacancyMini | null
+  employee_id: number | null
   assigned_count: number
   finished_count: number
 }
 
 export interface CandidateDetail extends Candidate {
   assessments: MyAssessment[]
+  interviews: Interview[]
   attempts: AttemptRow[]
 }
 
@@ -635,6 +724,7 @@ export interface MyDashboard {
   assessments: { id: number; title: string; due_date: string | null; in_progress: boolean }[]
   surveys: { id: number; title: string; ends_at: string | null }[]
   birthdays: EmployeeCard[]
+  todos: { kind: 'document' | 'onboarding' | 'course'; id: number; title: string; subtitle: string | null; due_date: string | null; link: string }[]
 }
 
 export interface Counters {
@@ -644,6 +734,11 @@ export interface Counters {
   surveys: number
   review: number
   requests: number
+  interviews: number
+  documents: number
+  onboarding: number
+  helpdesk: number
+  courses: number
 }
 
 // ── Arizalar ──
@@ -669,6 +764,8 @@ export interface EmployeeRequest {
   reason: string | null
   created_at: string
   decided_at: string | null
+  cancelled_by: UserMini | null
+  cancel_reason: string | null
   current_stage: ApprovalStage | null
   can_decide: boolean
   can_cancel: boolean
@@ -692,9 +789,28 @@ export interface RequestDetail extends EmployeeRequest {
 export interface VacationBalance {
   year: number
   entitled: number
+  /** Yillik kunlar va o'tgan yildan qolgani (`entitled` — yig'indisi) */
+  base: number
+  carried: number
   used: number
   pending: number
   remaining: number
+}
+
+/** HR uchun: xodimning ta'til hisobi. */
+export interface EmployeeVacation extends VacationBalance {
+  vacation_days: number | null
+  default_days: number
+  note: string | null
+  previous_remaining: number
+}
+
+export interface Delegation {
+  id: number
+  user: UserMini
+  deputy: UserMini
+  start_date: string
+  end_date: string
 }
 
 export interface CalendarEntry {
@@ -807,7 +923,7 @@ export interface MyBooking extends Booking {
 
 // ── Audit ──
 
-export type AuditAction = 'create' | 'update' | 'delete' | 'login' | 'login_failed'
+export type AuditAction = 'create' | 'update' | 'delete' | 'login' | 'login_failed' | 'password_reset'
 
 export interface AuditEntry {
   id: number
@@ -825,7 +941,7 @@ export interface AuditEntry {
 
 // ── Biriktirilgan fayllar ──
 
-export type AttachmentOwner = 'task' | 'announcement' | 'request'
+export type AttachmentOwner = 'task' | 'announcement' | 'request' | 'document' | 'article' | 'ticket' | 'lesson'
 
 export interface Attachment {
   id: number

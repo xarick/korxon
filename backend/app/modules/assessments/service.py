@@ -35,6 +35,7 @@ from app.modules.assessments.schemas import (
 )
 from app.modules.assessments.taking import recalculate
 from app.modules.candidates.models import Candidate, CandidateStatus
+from app.modules.courses.models import Course, CourseStatus
 from app.modules.employees.models import Employee
 from app.modules.notifications import service as notifications
 from app.modules.notifications.models import Notification
@@ -129,10 +130,23 @@ async def update(session: AsyncSession, assessment_id: int, data: AssessmentUpda
     changes = data.model_dump(exclude_unset=True)
     if changes.get("status") == AssessmentStatus.PUBLISHED and not item.questions:
         raise BadRequest("assessment.no_questions")
+    if changes.get("status") not in (None, AssessmentStatus.PUBLISHED):
+        await _ensure_not_in_course(session, assessment_id, published=True)
     for field, value in changes.items():
         if value is None and field != "time_limit_minutes":
             continue
         setattr(item, field, value)
+
+
+async def _ensure_not_in_course(
+    session: AsyncSession, assessment_id: int, published: bool = False
+) -> None:
+    """Kursning yakuniy testi yo'qolib qolsa, o'quvchilar kursni tugata olmaydi."""
+    stmt = select(Course.title).where(Course.assessment_id == assessment_id)
+    if published:
+        stmt = stmt.where(Course.status == CourseStatus.PUBLISHED)
+    if title := await session.scalar(stmt.limit(1)):
+        raise BadRequest("assessment.used_by_course", course=title)
 
 
 async def _has_attempts(session: AsyncSession, assessment_id: int) -> bool:
@@ -158,6 +172,8 @@ async def replace_questions(
     item = await _get(session, assessment_id)
     if await _has_attempts(session, assessment_id):
         raise BadRequest("assessment.has_attempts")
+    if not questions:
+        await _ensure_not_in_course(session, assessment_id, published=True)
     for index, q in enumerate(questions):
         _validate_question(index, q)
     item.questions.clear()
@@ -218,6 +234,7 @@ async def delete(session: AsyncSession, assessment_id: int) -> None:
     item = await _get(session, assessment_id)
     if await _has_attempts(session, assessment_id):
         raise BadRequest("assessment.archive_instead")
+    await _ensure_not_in_course(session, assessment_id)
     await session.delete(item)
 
 
@@ -475,13 +492,16 @@ async def grade(
     recalculate(attempt, assessment, list(answers.values()))
     attempt.reviewed_by = actor.id
     attempt.reviewed_at = utcnow()
+    from app.modules.courses import service as courses  # aylanma import bo'lmasligi uchun
+
+    sent = await courses.on_attempt_graded(session, attempt)
     if (
         attempt.status == AttemptStatus.GRADED
         and not was_graded
         and attempt.user is not None
         and assessment.show_results
     ):
-        return await notifications.notify(
+        sent += await notifications.notify(
             session,
             [attempt.user],
             "assessment_graded",
@@ -489,7 +509,7 @@ async def grade(
             title=assessment.title,
             percent=attempt.percent,
         )
-    return []
+    return sent
 
 
 async def pending_review_count(session: AsyncSession) -> int:

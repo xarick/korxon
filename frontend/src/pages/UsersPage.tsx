@@ -4,8 +4,8 @@ import { Controller, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { useRoles, useSaveUser, useUsers } from '@/api/resources'
-import { Avatar, Badge, Button, Card, Checkbox, EmptyState, ErrorState, Field, Input, Modal, PageHeader, Pagination, Select, Spinner } from '@/components/ui'
+import { useResetTotp, useRoles, useSaveUser, useUsers } from '@/api/resources'
+import { Avatar, Badge, Button, Card, Checkbox, confirm, EmptyState, ErrorState, Field, Input, Modal, PageHeader, Pagination, Select, Spinner } from '@/components/ui'
 import { EmployeePicker } from '@/features/employees/selects'
 import { LANGUAGES } from '@/i18n'
 import { errorMessage, fieldErrors } from '@/lib/api'
@@ -27,6 +27,7 @@ function UserForm({ user, onClose }: { user?: User; onClose: () => void }) {
   const { t } = useTranslation()
   const me = useAuth((s) => s.me)
   const save = useSaveUser()
+  const resetTotp = useResetTotp()
   const [employeeName, setEmployeeName] = useState<string | null>(user?.employee_id ? user.full_name : null)
   const { register, handleSubmit, control, setError, formState } = useForm({
     defaultValues: {
@@ -58,6 +59,18 @@ function UserForm({ user, onClose }: { user?: User; onClose: () => void }) {
     }
   })
 
+  const onResetTotp = async () => {
+    if (!user) return
+    if (!(await confirm({ title: t('users.reset_2fa'), message: t('users.reset_2fa_confirm', { name: user.full_name }), danger: true }))) return
+    try {
+      await resetTotp.mutateAsync(user.id)
+      toast.success(t('users.reset_2fa_done'))
+      onClose()
+    } catch (e) {
+      toast.error(errorMessage(e))
+    }
+  }
+
   return (
     <Modal
       open
@@ -66,6 +79,9 @@ function UserForm({ user, onClose }: { user?: User; onClose: () => void }) {
       title={user ? t('users.edit') : t('users.add')}
       footer={
         <>
+          {user?.totp_enabled && !isSelf && (
+            <Button variant="ghost" className="mr-auto text-red-600" loading={resetTotp.isPending} onClick={onResetTotp}>{t('users.reset_2fa')}</Button>
+          )}
           <Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button>
           <Button loading={save.isPending} onClick={submit}>{t('common.save')}</Button>
         </>
@@ -174,6 +190,7 @@ export default function UsersPage() {
                             <p className="flex items-center gap-1.5 truncate font-medium text-slate-900">
                               {u.full_name}
                               {u.telegram_linked && <Send className="size-3.5 text-sky-500" aria-label="Telegram" />}
+                              {u.totp_enabled && <ShieldCheck className="size-3.5 text-emerald-600" aria-label={t('profile.two_factor')} />}
                             </p>
                             <p className="truncate text-xs text-slate-500">{[u.email, u.phone].filter(Boolean).join(' · ')}</p>
                           </div>

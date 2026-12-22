@@ -1,10 +1,14 @@
 """Tashkilot, filiallar, bo'limlar va lavozimlar API."""
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, BackgroundTasks, File, Response, UploadFile
+from pydantic import BaseModel
 
+from app.core import images
 from app.core.deps import CurrentUser, SessionDep, require
+from app.core.exceptions import BadRequest
+from app.core.modules import Module
 from app.core.permissions import Perm
-from app.modules.organization import service
+from app.modules.organization import service, toggles
 from app.modules.organization.schemas import (
     BranchCreate,
     BranchRead,
@@ -42,6 +46,58 @@ async def update_organization(
     org = await service.update_organization(session, data)
     await session.commit()
     return org
+
+
+@router.put("/organization/logo", response_model=OrganizationRead)
+async def upload_logo(
+    session: SessionDep,
+    background: BackgroundTasks,
+    file: UploadFile = File(...),
+    _: User = require(Perm.ORGANIZATION_MANAGE),
+):
+    """Logotip yuklash (JPG, PNG, WebP)."""
+    org = await service.get_organization(session)
+    if org is None:
+        raise BadRequest("attendance.no_organization")
+    old, new = org.logo_url, await images.save(file)
+    org.logo_url = new
+    try:
+        await session.commit()
+    except BaseException:
+        images.remove(new)
+        raise
+    background.add_task(images.remove, old)
+    return org
+
+
+@router.delete("/organization/logo", response_model=OrganizationRead)
+async def delete_logo(
+    session: SessionDep,
+    background: BackgroundTasks,
+    _: User = require(Perm.ORGANIZATION_MANAGE),
+):
+    """Logotipni o'chirish."""
+    org = await service.get_organization(session)
+    if org is None:
+        raise BadRequest("attendance.no_organization")
+    background.add_task(images.remove, org.logo_url)
+    org.logo_url = None
+    await session.commit()
+    return org
+
+
+class ModulesIn(BaseModel):
+    enabled: set[Module]
+
+
+@router.put("/organization/modules", status_code=204)
+async def save_modules(
+    data: ModulesIn, session: SessionDep, _: User = require(Perm.ORGANIZATION_MANAGE)
+):
+    """Modullarni yoqish va o'chirish. O'chirilganining ma'lumotlari saqlanib qoladi."""
+    await toggles.save(session, data.enabled)
+    await session.commit()
+    return Response(status_code=204)
 
 
 # ── Filiallar ──

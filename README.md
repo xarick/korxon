@@ -6,26 +6,34 @@ Tashkilotlar uchun open source ichki portal (intranet): xodimlar bazasi, tashkil
 
 ## Hozir nimalar bor
 
-- **Kirish tizimi:** JWT (access + httpOnly refresh cookie)
+- **Kirish tizimi:** JWT (access + httpOnly refresh cookie), ikki bosqichli kirish (TOTP), parolni email yoki Telegram orqali tiklash, faol qurilmalar ro'yxati
 - **RBAC:** tahrirlanadigan rollar, guruhlar, har bir xodimga shaxsiy ruxsat/taqiq, ruxsatlar matritsasi
 - **Xodimlar bazasi:** to'liq shaxsiy karta (pasport, shartnoma, ta'lim, bank va h.k.), qidiruv va filtrlar
 - **Excel import/eksport:** shablon, avval tekshirish (dry run), mavjud xodimlarni yangilash
 - **Tuzilma:** filiallar, ichma-ich bo'limlar, lavozimlar
-- **Vazifalar:** Kanban doska, muddat, muhimlik, izohlar
+- **Vazifalar:** Kanban doska, loyihalar, muddat, muhimlik, checklist, takroriy vazifalar, kuzatuvchilar, izohlar
 - **E'lonlar:** kimga mo'ljallanganini tanlash (bo'lim, rol, guruh, xodim), kim o'qimaganini ko'rish
 - **Testlar:** xodimlar va ishga nomzodlar uchun; vaqt chegarasi, avtomatik va qo'lda baholash
-- **Nomzodlar:** vaqtinchalik login-parol bilan alohida test sahifasi (`/exam`)
+- **Nomzodlar:** vakansiyalar, vaqtinchalik login-parol bilan alohida test sahifasi (`/exam`), suhbatlar va xulosalar, ishga olishda xodim kartasini yaratish
 - **So'rovnomalar:** anonim yoki ismli, natijalar grafiklarda
-- **Arizalar:** ta'til, kasallik, xizmat safari, xarajat va avans; tasdiqlash zanjiri (rahbar → HR yoki moliya), Telegram'dan tasdiqlash, ta'til qoldig'i va bo'lim ta'til kalendari
+- **Arizalar:** ta'til, kasallik, xizmat safari, xarajat va avans; tasdiqlash zanjiri (rahbar → HR yoki moliya), Telegram'dan tasdiqlash, o'rinbosar, tasdiqlangan arizani bekor qilish, ta'til qoldig'i (shaxsiy norma, o'tgan yildan qolgani) va bo'lim ta'til kalendari
 - **Aktivlar:** kompyuter, jihoz, mebel va transport hisobi: kimda, qachondan, qanday holatda; QR yorliqlar (chop etish/PDF), ishdan bo'shaganlardagi qaytarilmagan jihozlar
 - **Bron qilish:** majlis xonalari, mashinalar va jihozlar uchun kunlik jadval, vaqt to'qnashuvini tekshirish
 - **Davomat:** saytdan yoki Telegram'dan (/in, /out) kelish-ketishni belgilash, ofis tarmog'i bo'yicha cheklov, bugungi holat, oylik tabel (Excel), HR tuzatishlari
 - **Ish kalendari:** 5/2 yoki 6/1 ish haftasi, bayramlar va ko'chirilgan kunlar; ta'til kunlariga bayramlar kirmaydi
-- **Biriktirilgan fayllar:** vazifa, e'lon va arizalarga
+- **Hujjatlar:** buyruq, shartnoma, ma'lumotnoma shablonlari (portal matni yoki o'z Word blankangiz), Word va PDF, avtomatik raqam, «Tanishdim» va tanishuv varaqasi
+- **Onboarding va offboarding:** bosqichma-bosqich reja, mas'ul va muddatlar, aktivlarni qaytarish, hisobni yopish, kurs tayinlash
+- **Bilimlar bazasi:** Markdown maqolalar, qidiruv, versiyalar tarixi va tiklash, kimga ko'rinishini tanlash
+- **Helpdesk:** IT, xo'jalik va boshqa bo'limlarga murojaat, navbat, ijrochi, muddat, ichki izoh, baho
+- **Kurslar:** darslar (matn, video, fayl), progress, yakuniy test, QR kodli sertifikat
+- **Ombor:** mahsulotlar, kirim, chiqim, ko'chirish, tuzatish, kam qolganda ogohlantirish, Excel, QR yorliqlar
+- **Modullarni yoqish/o'chirish:** keraksiz modul menyudan va API'dan yo'qoladi, ma'lumoti saqlanadi
+- **Biriktirilgan fayllar:** vazifa, e'lon, ariza, hujjat, maqola, murojaat va darslarga
 - **Audit jurnali:** kim, qachon, qaysi IP'dan nimani o'zgartirgani (shaxsiy ma'lumot qiymatlari yashirilgan)
 - **Zaxira nusxa:** `make backup` / `make restore`, Docker'da kunlik avtomatik
 - **Dashboard:** shaxsiy vidjetlar va tashkilot ko'rsatkichlari, Ctrl+K tezkor qidiruv
 - **Bildirishnomalar:** portal ichida, Telegram bot va email (SMTP) orqali
+- **Avtomatik eslatmalar:** vazifa muddati, kutayotgan arizalar, shartnoma, sinov muddati va pasport tugashi, testlar, suhbatlar, tug'ilgan kunlar
 - **Ikki til:** o'zbek va rus
 - **PWA:** telefonga ilova sifatida o'rnatish mumkin
 - **Demo rejim:** login sahifasida tayyor demo akkauntlar
@@ -118,7 +126,7 @@ Hammasi `.env` faylida ([.env.example](.env.example) da izohlari bilan). Eng muh
 | `DATABASE_URL` | Lokal PostgreSQL manzili (Docker'da avtomatik almashtiriladi) |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | `make seed` yaratadigan birinchi super admin |
 | `DEMO_MODE` | `true` — login sahifasida demo akkauntlar ko'rinadi |
-| `PUBLIC_URL` | Portal manzili (Telegram havolalari uchun). Docker'da: `http://localhost:8080` |
+| `PUBLIC_URL` | Portal manzili (Telegram havolalari, sertifikat va aktiv QR kodlari uchun). Docker'da: `http://localhost:8080` |
 | `COOKIE_SECURE` | HTTPS orqali ishlaganda `true` |
 | `APP_PORT` | Docker'da portal porti (standart `8080`) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` | Ixtiyoriy. Bo'sh bo'lsa bot ishga tushmaydi |
@@ -149,7 +157,7 @@ frontend/           React, TypeScript, Vite, Tailwind CSS
 docker-compose.yml  production: db + backend + bot + frontend (nginx)
 ```
 
-Arxitektura: **modulli monolit**. Yangi modul `backend/app/modules/<nom>/` papkasida yoziladi va `app/main.py` dagi `ROUTERS` ro'yxatiga qo'shiladi.
+Arxitektura: **modulli monolit**. Yangi modul `backend/app/modules/<nom>/` papkasida yoziladi va `app/main.py` dagi `MODULE_ROUTERS` ro'yxatiga qo'shiladi (yoqib-o'chiriladigan bo'lishi uchun `app/core/modules.py` ga ham).
 
 ## Litsenziya
 

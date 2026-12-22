@@ -28,12 +28,14 @@ from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.exceptions import AppError
 from app.core.i18n import normalize_lang, t
+from app.core.modules import Module
 from app.modules.access.service import load_permissions
 from app.modules.attendance import service as attendance
 from app.modules.attendance.calendar import WorkCalendar, load_rules
 from app.modules.attendance.models import AttendanceSource
 from app.modules.audit import service as audit
 from app.modules.notifications import service as notifications
+from app.modules.organization.toggles import ensure_enabled
 from app.modules.requests import service as requests
 from app.modules.users.models import User
 
@@ -103,6 +105,7 @@ async def _attendance(message: Message, arrive: bool) -> None:
         audit.start(None, "Telegram bot")
         audit.set_actor(user.id, user.full_name)
         try:
+            await ensure_enabled(session, Module.ATTENDANCE)
             if arrive:
                 record = await attendance.check_in(session, user, AttendanceSource.TELEGRAM)
             else:
@@ -161,6 +164,7 @@ async def _decide(
         audit.start(None, "Telegram bot")
         audit.set_actor(user.id, user.full_name)
         try:
+            await ensure_enabled(session, Module.REQUESTS)
             _, sent = await requests.decide(session, user, request_id, approve, comment)
             await session.commit()
         except AppError as exc:

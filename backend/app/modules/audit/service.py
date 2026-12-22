@@ -38,15 +38,32 @@ AUDITED_TABLES = frozenset(
         "user_groups",
         "user_permissions",
         "tasks",
+        "projects",
         "announcements",
         "assessments",
         "candidates",
+        "vacancies",
+        "interviews",
         "surveys",
         "employee_requests",
+        "approval_delegations",
+        "vacation_adjustments",
         "assets",
         "booking_resources",
         "bookings",
         "calendar_days",
+        "document_templates",
+        "documents",
+        "onboarding_templates",
+        "onboarding_processes",
+        "knowledge_categories",
+        "knowledge_articles",
+        "helpdesk_categories",
+        "helpdesk_tickets",
+        "courses",
+        "warehouses",
+        "warehouse_products",
+        "stock_movements",
     }
 )
 # O'zgargani yoziladi, lekin qiymati emas: maxfiy yoki shaxsiy ma'lumot jurnalga ko'chmasin
@@ -54,6 +71,8 @@ MASKED_FIELDS = frozenset(
     {
         "password_hash",
         "token_hash",
+        "totp_secret",
+        "totp_recovery_hashes",
         "pinfl",
         "inn",
         "passport_series",
@@ -67,11 +86,16 @@ MASKED_FIELDS = frozenset(
         "salary",
         "bank_account",
         "emergency_contact_phone",
+        # Hujjat matniga maosh va pasport ma'lumotlari tushishi mumkin
+        "documents.body",
+        "documents.values",
     }
 )
 MASK = "***"
 # Ahamiyatsiz maydonlar: faqat ular o'zgargan bo'lsa, yozuv qilinmaydi
-IGNORED_FIELDS = frozenset({"id", "created_at", "updated_at", "last_login_at", "sort_order"})
+IGNORED_FIELDS = frozenset(
+    {"id", "created_at", "updated_at", "last_login_at", "sort_order", "totp_last_step"}
+)
 LABEL_FIELDS = ("full_name", "name", "title", "name_uz", "inventory_number", "email", "code")
 MAX_VALUE_LENGTH = 500
 
@@ -131,14 +155,16 @@ def _label(obj: Any) -> str | None:
     return None
 
 
-def _value(key: str, value: Any) -> Any:
-    if key in MASKED_FIELDS and value is not None:
+def _value(table: str, key: str, value: Any) -> Any:
+    masked = key in MASKED_FIELDS or f"{table}.{key}" in MASKED_FIELDS
+    if masked and value is not None:
         return MASK
     return _json(value)
 
 
 def _changes(obj: Any, created: bool) -> dict[str, list[Any]]:
     state = inspect(obj)
+    table = obj.__tablename__
     changes: dict[str, list[Any]] = {}
     for attr in state.mapper.column_attrs:
         key = attr.key
@@ -148,12 +174,12 @@ def _changes(obj: Any, created: bool) -> dict[str, list[Any]]:
         if created:
             value = state.attrs[key].loaded_value
             if value is not NO_VALUE and value is not None:
-                changes[key] = [None, _value(key, value)]
+                changes[key] = [None, _value(table, key, value)]
         elif history.has_changes():
             old = history.deleted[0] if history.deleted else None
             new = history.added[0] if history.added else None
             if old != new:
-                changes[key] = [_value(key, old), _value(key, new)]
+                changes[key] = [_value(table, key, old), _value(table, key, new)]
     return changes
 
 

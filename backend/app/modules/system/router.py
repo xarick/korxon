@@ -1,14 +1,18 @@
 """Tizim holati va frontend uchun umumiy ma'lumotlar."""
 
 from fastapi import APIRouter
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import text
 
+from app.core import images
 from app.core.config import settings
 from app.core.deps import SessionDep
 from app.core.i18n import LANGUAGES
+from app.core.modules import Module
 from app.demo.data import DEMO_ACCOUNTS, DEMO_PASSWORD
 from app.modules.organization.models import Organization
+from app.modules.organization.toggles import enabled_modules
 
 router = APIRouter(tags=["system"])
 
@@ -32,6 +36,8 @@ class Meta(BaseModel):
     telegram_enabled: bool
     email_enabled: bool
     telegram_bot_username: str | None
+    modules: list[Module]  # yoqilgan modullar
+    password_reset_enabled: bool  # «Parolni unutdim»: havolani yuborish uchun kanal bormi
 
 
 @router.get("/health")
@@ -41,10 +47,25 @@ async def health(session: SessionDep):
     return {"status": "ok"}
 
 
+@router.get("/images/{name}")
+async def image(name: str):
+    """Xodim fotosi yoki logotip. Nomi tasodifiy va o'zgarmas — uzoq keshlanadi."""
+    path, media_type = images.path_of(name)
+    return FileResponse(
+        path,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.get("/meta", response_model=Meta)
 async def meta(session: SessionDep):
     """Login sahifasi uchun ochiq ma'lumotlar: tashkilot nomi, tillar, demo akkauntlar."""
     org = await session.get(Organization, 1)
+    enabled = await enabled_modules(session)
     return Meta(
         app_name=settings.app_name,
         version=settings.app_version,
@@ -63,4 +84,6 @@ async def meta(session: SessionDep):
         telegram_enabled=settings.telegram_enabled,
         email_enabled=settings.email_enabled,
         telegram_bot_username=settings.telegram_bot_username or None,
+        modules=[m for m in Module if m in enabled],
+        password_reset_enabled=settings.email_enabled or settings.telegram_enabled,
     )

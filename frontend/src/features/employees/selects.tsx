@@ -134,7 +134,7 @@ export function EmployeePicker({ value, label, onChange, excludeId, placeholder 
       <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" />
       <Input
         value={query}
-        placeholder={placeholder ?? t('employees.manager_search')}
+        placeholder={placeholder ?? t('employees.picker_search')}
         className="pl-9"
         onFocus={() => setOpen(true)}
         onChange={(e) => {

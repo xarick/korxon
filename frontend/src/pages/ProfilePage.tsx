@@ -14,7 +14,10 @@ import type { Me } from '@/types/api'
 import { ROLE_TONE } from '@/lib/constants'
 import { formatDateTime } from '@/lib/utils'
 import { useAuth } from '@/stores/auth'
+import { useModules } from '@/features/modules/modules'
 import { MyAssetsCard } from '@/features/assets/HeldAssets'
+import { PhotoEditor } from '@/features/employees/PhotoEditor'
+import { SessionsCard, TwoFactorCard } from '@/features/auth/SecurityCards'
 
 function PasswordCard() {
   const { t } = useTranslation()
@@ -155,6 +158,7 @@ function TelegramCard() {
 export default function ProfilePage() {
   const { t } = useTranslation()
   const me = useAuth((s) => s.me)
+  const enabled = useModules()
   if (!me) return null
   const { user, employee } = me
 
@@ -164,7 +168,11 @@ export default function ProfilePage() {
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="p-5 lg:row-span-2">
           <div className="flex flex-col items-center text-center">
-            <Avatar name={user.full_name} src={employee?.photo_url} size="xl" />
+            {employee ? (
+              <PhotoEditor employeeId={employee.id} name={user.full_name} src={employee.photo_url} />
+            ) : (
+              <Avatar name={user.full_name} size="xl" />
+            )}
             <p className="mt-3 text-lg font-semibold text-slate-900">{user.full_name}</p>
             <Badge tone={ROLE_TONE[user.role]} className="mt-2">{t(`roles.${user.role}`)}</Badge>
           </div>
@@ -184,9 +192,11 @@ export default function ProfilePage() {
           )}
         </Card>
         <div className="space-y-6 lg:col-span-2">
-          <MyAssetsCard />
+          {enabled('assets') && <MyAssetsCard />}
           <TelegramCard />
           <PasswordCard />
+          <TwoFactorCard />
+          <SessionsCard />
         </div>
       </div>
     </>

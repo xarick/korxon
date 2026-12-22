@@ -3,15 +3,19 @@ import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { useAssessments, useSaveCandidate } from '@/api/resources'
-import { Button, Field, Input, Modal, Textarea } from '@/components/ui'
+import { useAssessments, useSaveCandidate, useVacancies } from '@/api/resources'
+import { Button, Field, Input, Modal, Select, Textarea } from '@/components/ui'
 import { errorMessage, fieldErrors } from '@/lib/api'
 import type { Candidate } from '@/types/api'
 
-export function CandidateForm({ candidate, onClose, onSaved }: { candidate?: Candidate; onClose: () => void; onSaved?: (id: number) => void }) {
+export function CandidateForm({ candidate, vacancyId, onClose, onSaved }: { candidate?: Candidate; vacancyId?: number; onClose: () => void; onSaved?: (id: number) => void }) {
   const { t } = useTranslation()
   const save = useSaveCandidate()
   const { data: tests = [] } = useAssessments({ status: 'published' }, !candidate)
+  const { data: allVacancies = [] } = useVacancies()
+  // Yopilganlari yashiriladi, lekin nomzodning hozirgi vakansiyasi qoladi
+  const vacancies = allVacancies.filter((v) => v.status !== 'closed' || v.id === candidate?.vacancy?.id)
+  const [vacancy, setVacancy] = useState(String(candidate?.vacancy?.id ?? vacancyId ?? ''))
   const [assessmentIds, setAssessmentIds] = useState<number[]>([])
   const { register, handleSubmit, setError, formState } = useForm({
     defaultValues: {
@@ -28,6 +32,7 @@ export function CandidateForm({ candidate, onClose, onSaved }: { candidate?: Can
       full_name: v.full_name,
       phone: v.phone || null,
       email: v.email || null,
+      vacancy_id: vacancy ? Number(vacancy) : null,
       position_title: v.position_title || null,
       notes: v.notes || null,
     }
@@ -60,7 +65,15 @@ export function CandidateForm({ candidate, onClose, onSaved }: { candidate?: Can
         <Field label={t('candidates.full_name')} required className="sm:col-span-2" error={formState.errors.full_name?.message}>
           <Input autoFocus {...register('full_name', { required: true })} />
         </Field>
-        <Field label={t('candidates.position')} className="sm:col-span-2"><Input {...register('position_title')} placeholder={t('candidates.position_placeholder')} /></Field>
+        {vacancies.length > 0 && (
+          <Field label={t('candidates.vacancy')} className="sm:col-span-2">
+            <Select value={vacancy} onChange={(e) => setVacancy(e.target.value)}>
+              <option value="">{t('common.not_selected')}</option>
+              {vacancies.map((v) => <option key={v.id} value={v.id}>{v.title}</option>)}
+            </Select>
+          </Field>
+        )}
+        <Field label={t('candidates.position')} className="sm:col-span-2" hint={vacancy ? t('candidates.position_from_vacancy') : undefined}><Input {...register('position_title')} placeholder={t('candidates.position_placeholder')} /></Field>
         <Field label={t('common.phone')}><Input {...register('phone')} /></Field>
         <Field label={t('common.email')} error={formState.errors.email?.message}><Input type="email" {...register('email')} /></Field>
         <Field label={t('candidates.notes')} className="sm:col-span-2"><Textarea rows={2} {...register('notes')} /></Field>

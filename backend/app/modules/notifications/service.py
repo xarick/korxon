@@ -48,7 +48,7 @@ async def notify(
         Notification(
             user_id=user.id,
             type=code,
-            title=t(f"notify.{code}.title", user.language, **params),
+            title=t(f"notify.{code}.title", user.language, **params)[:255],
             message=t(f"notify.{code}.message", user.language, **params),
             link=link,
             action=action,

@@ -107,3 +107,5 @@ class LoginGuard:
 
 employee_login_guard = LoginGuard()
 candidate_login_guard = LoginGuard()
+# Parolni tiklash so'rovlari: birovning pochtasini xabarga to'ldirib bo'lmasin
+reset_guard = LoginGuard(per_pair=3, per_ip=20, per_login=5)

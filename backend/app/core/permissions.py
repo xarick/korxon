@@ -42,6 +42,12 @@ class Perm(StrEnum):
     ASSETS_MANAGE = "assets.manage"  # aktivlar hisobi, berish va qaytarish
     BOOKINGS_MANAGE = "bookings.manage"  # xona/mashinalar ro'yxati, istalgan bronni bekor qilish
     ATTENDANCE_MANAGE = "attendance.manage"  # tabel tuzatish, ish kalendari va ish tartibi
+    DOCUMENTS_MANAGE = "documents.manage"  # shablonlar, buyruq/shartnoma/ma'lumotnoma chiqarish
+    ONBOARDING_MANAGE = "onboarding.manage"  # ishga kirish va bo'shash rejalari
+    KNOWLEDGE_MANAGE = "knowledge.manage"  # bilimlar bazasi maqolalari
+    HELPDESK_MANAGE = "helpdesk.manage"  # murojaat turlari, barcha murojaatlar
+    COURSES_MANAGE = "courses.manage"  # kurslar yaratish, tayinlash, natijalar
+    WAREHOUSE_MANAGE = "warehouse.manage"  # ombor: mahsulotlar, kirim va chiqim
     ORGANIZATION_MANAGE = "organization.manage"
     USERS_MANAGE = "users.manage"
     ACCESS_MANAGE = "access.manage"  # rollar, guruhlar, shaxsiy ruxsatlar
@@ -72,6 +78,12 @@ PERMISSION_GROUPS: tuple[tuple[str, tuple[Perm, ...]], ...] = (
     ("assets", (Perm.ASSETS_MANAGE,)),
     ("bookings", (Perm.BOOKINGS_MANAGE,)),
     ("attendance", (Perm.ATTENDANCE_MANAGE,)),
+    ("documents", (Perm.DOCUMENTS_MANAGE,)),
+    ("onboarding", (Perm.ONBOARDING_MANAGE,)),
+    ("knowledge", (Perm.KNOWLEDGE_MANAGE,)),
+    ("helpdesk", (Perm.HELPDESK_MANAGE,)),
+    ("courses", (Perm.COURSES_MANAGE,)),
+    ("warehouse", (Perm.WAREHOUSE_MANAGE,)),
     ("admin", (Perm.ORGANIZATION_MANAGE, Perm.USERS_MANAGE, Perm.ACCESS_MANAGE, Perm.AUDIT_READ)),
 )
 
@@ -98,10 +110,16 @@ DEFAULT_ROLE_PERMISSIONS: dict[Role, frozenset[Perm]] = {
             Perm.SURVEYS_MANAGE,
             Perm.REQUESTS_MANAGE,
             Perm.REQUESTS_FINANCE,
+            Perm.DOCUMENTS_MANAGE,
+            Perm.ONBOARDING_MANAGE,
+            Perm.KNOWLEDGE_MANAGE,
+            Perm.COURSES_MANAGE,
         }
     ),
     Role.MANAGER: frozenset({Perm.EMPLOYEES_READ_DEPARTMENT}),
-    Role.MODERATOR: frozenset({Perm.ANNOUNCEMENTS_MANAGE, Perm.SURVEYS_MANAGE}),
+    Role.MODERATOR: frozenset(
+        {Perm.ANNOUNCEMENTS_MANAGE, Perm.SURVEYS_MANAGE, Perm.KNOWLEDGE_MANAGE}
+    ),
     Role.EMPLOYEE: frozenset(),
 }
 

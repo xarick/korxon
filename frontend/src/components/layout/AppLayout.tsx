@@ -14,7 +14,7 @@ import { useCounters } from '@/api/resources'
 import { Avatar, ConfirmHost, PageLoader } from '@/components/ui'
 import { cn, localized } from '@/lib/utils'
 import { useRoleLabel } from '@/features/access/roles'
-import { useAuth, useCan } from '@/stores/auth'
+import { useAuth } from '@/stores/auth'
 
 import { CommandPalette } from './CommandPalette'
 import { LanguageSwitcher } from './LanguageSwitcher'
@@ -23,7 +23,6 @@ import { NotificationBell } from './NotificationBell'
 
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useTranslation()
-  const can = useCan()
   const { data: meta } = useMeta()
   const { data: counters } = useCounters()
   const groups = useNav()
@@ -44,7 +43,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </div>
       <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-5">
         {groups.map((group) => {
-          const items = group.items.filter((item) => !item.perm || can(item.perm))
+          const items = group.items.filter((item) => !(item.hideEmpty && item.counter && !counters?.[item.counter]))
           if (!items.length) return null
           return (
             <div key={group.title}>

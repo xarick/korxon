@@ -1,7 +1,9 @@
 """Bosh sahifa statistikasi."""
 
 import calendar
+from collections.abc import Awaitable, Callable
 from datetime import date, datetime, timedelta
+from typing import Literal
 
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -11,6 +13,7 @@ from sqlalchemy.orm import joinedload
 
 from app.core.database import utcnow
 from app.core.deps import CurrentUser, SessionDep, require
+from app.core.modules import Module
 from app.core.permissions import Perm
 from app.modules.access import audience
 from app.modules.access.audience import AudienceContext
@@ -18,10 +21,16 @@ from app.modules.announcements.models import Announcement, AnnouncementRead
 from app.modules.assessments.models import Attempt, AttemptStatus
 from app.modules.assessments.taking import Taker, my_assessments
 from app.modules.candidates.models import Candidate, CandidateStatus
+from app.modules.candidates.service import planned_interviews_count
+from app.modules.courses import service as courses
+from app.modules.documents import service as documents
 from app.modules.employees.enums import EmploymentStatus
 from app.modules.employees.models import Employee
 from app.modules.employees.schemas import DepartmentMini, PositionMini
+from app.modules.helpdesk import service as helpdesk
+from app.modules.onboarding import service as onboarding
 from app.modules.organization.models import Branch, Department, Position
+from app.modules.organization.toggles import enabled_modules
 from app.modules.requests import service as requests
 from app.modules.surveys import service as surveys
 from app.modules.surveys.models import Survey, SurveyStatus
@@ -173,7 +182,7 @@ async def stats(session: SessionDep, _: User = require(Perm.DASHBOARD_ORG)):
         candidates_active=await _count(
             session,
             Candidate,
-            Candidate.status.in_((CandidateStatus.NEW, CandidateStatus.TESTING)),
+            Candidate.status.not_in((CandidateStatus.HIRED, CandidateStatus.REJECTED)),
         ),
         attempts_pending_review=await _count(
             session, Attempt, Attempt.status == AttemptStatus.PENDING_REVIEW
@@ -220,6 +229,17 @@ class SurveyCard(BaseModel):
     ends_at: datetime | None
 
 
+class TodoCard(BaseModel):
+    """Mendan kutilayotgan boshqa ishlar: hujjat, onboarding bosqichi, kurs."""
+
+    kind: Literal["document", "onboarding", "course"]
+    id: int
+    title: str
+    subtitle: str | None = None
+    due_date: date | None = None
+    link: str
+
+
 class MyDashboard(BaseModel):
     tasks_by_status: dict[str, int]
     tasks_overdue: int
@@ -228,6 +248,7 @@ class MyDashboard(BaseModel):
     announcements: list[AnnouncementCard]
     assessments: list[AssessmentCard]
     surveys: list[SurveyCard]
+    todos: list[TodoCard]
     birthdays: list[EmployeeCard]
 
 
@@ -240,6 +261,11 @@ class Counters(BaseModel):
     surveys: int
     review: int
     requests: int  # qarorimni kutayotgan arizalar
+    interviews: int  # men o'tkazadigan suhbatlar
+    documents: int  # tanishishim kerak bo'lgan hujjatlar
+    onboarding: int  # menga biriktirilgan bosqichlar
+    helpdesk: int  # bo'limim navbatidagi murojaatlar
+    courses: int  # tugatilmagan kurslar
 
 
 async def _my_tasks_counts(session: AsyncSession, user: User) -> tuple[dict[str, int], int]:
@@ -282,9 +308,49 @@ async def _pending_assessments(session: AsyncSession, user: User) -> list[Assess
     ]
 
 
+async def _todos(session: AsyncSession, user: User, modules: frozenset[Module]) -> list[TodoCard]:
+    items: list[TodoCard] = []
+    if Module.DOCUMENTS in modules:
+        items += [
+            TodoCard(
+                kind="document",
+                id=d.id,
+                title=d.title,
+                subtitle=d.number,
+                link=f"/documents?open={d.id}",
+            )
+            for d in await documents.pending(session, user)
+        ]
+    if Module.ONBOARDING in modules:
+        items += [
+            TodoCard(
+                kind="onboarding",
+                id=s.id,
+                title=s.title,
+                subtitle=s.employee.full_name,
+                due_date=s.due_date,
+                link=f"/onboarding?open={s.process_id}",
+            )
+            for s in (await onboarding.my_steps(session, user))[:5]
+        ]
+    if Module.COURSES in modules:
+        items += [
+            TodoCard(
+                kind="course",
+                id=e.course.id,
+                title=e.course.title,
+                due_date=e.due_date,
+                link=f"/courses/{e.course.id}",
+            )
+            for e in (await courses.unfinished(session, user))[:5]
+        ]
+    return items
+
+
 @router.get("/me", response_model=MyDashboard)
 async def my_dashboard(user: CurrentUser, session: SessionDep):
     """Shaxsiy bosh sahifa: vazifalarim, e'lonlar, testlar, so'rovnomalar, tug'ilgan kunlar."""
+    modules = await enabled_modules(session)
     by_status, overdue = await _my_tasks_counts(session, user)
     tasks = await session.scalars(
         select(Task)
@@ -311,7 +377,7 @@ async def my_dashboard(user: CurrentUser, session: SessionDep):
             .limit(8)
         )
     ).all()
-    pending_surveys = await surveys.pending_for(session, user)
+    pending_surveys = await surveys.pending_for(session, user) if Module.SURVEYS in modules else []
     result = MyDashboard(
         tasks_by_status=by_status,
         tasks_overdue=overdue,
@@ -333,10 +399,13 @@ async def my_dashboard(user: CurrentUser, session: SessionDep):
             )
             for a, r in latest.all()
         ],
-        assessments=await _pending_assessments(session, user),
+        assessments=(
+            await _pending_assessments(session, user) if Module.ASSESSMENTS in modules else []
+        ),
         surveys=[
             SurveyCard(id=s.id, title=s.title, ends_at=s.ends_at) for s in pending_surveys[:5]
         ],
+        todos=await _todos(session, user, modules),
         birthdays=[_card(e, _this_year(e.birth_date, today.year)) for e in birthdays],
     )
     await session.commit()  # muddati o'tgan test urinishlari yakunlangan bo'lishi mumkin
@@ -346,6 +415,20 @@ async def my_dashboard(user: CurrentUser, session: SessionDep):
 @router.get("/counters", response_model=Counters)
 async def counters(user: CurrentUser, session: SessionDep):
     """Menyu uchun: ochiq vazifalarim, o'qilmagan e'lonlar, kutayotgan testlar va h.k."""
+    modules = await enabled_modules(session)
+
+    async def count(module: Module, query: Callable[[AsyncSession, User], Awaitable[int]]) -> int:
+        return await query(session, user) if module in modules else 0
+
+    async def pending_tests(session: AsyncSession, user: User) -> int:
+        return len(await _pending_assessments(session, user))
+
+    async def pending_surveys(session: AsyncSession, user: User) -> int:
+        return len(await surveys.pending_for(session, user))
+
+    async def open_courses(session: AsyncSession, user: User) -> int:
+        return len(await courses.unfinished(session, user))
+
     by_status, _ = await _my_tasks_counts(session, user)
     ctx = await AudienceContext.of(session, user)
     unread = await _count(
@@ -361,10 +444,15 @@ async def counters(user: CurrentUser, session: SessionDep):
     result = Counters(
         tasks=sum(by_status.values()),
         announcements=unread,
-        assessments=len(await _pending_assessments(session, user)),
-        surveys=len(await surveys.pending_for(session, user)),
+        assessments=await count(Module.ASSESSMENTS, pending_tests),
+        surveys=await count(Module.SURVEYS, pending_surveys),
         review=review,
-        requests=await requests.awaiting_count(session, user),
+        requests=await count(Module.REQUESTS, requests.awaiting_count),
+        interviews=await count(Module.CANDIDATES, planned_interviews_count),
+        documents=await count(Module.DOCUMENTS, documents.pending_count),
+        onboarding=await count(Module.ONBOARDING, onboarding.my_count),
+        helpdesk=await count(Module.HELPDESK, helpdesk.queue_count),
+        courses=await count(Module.COURSES, open_courses),
     )
     await session.commit()
     return result

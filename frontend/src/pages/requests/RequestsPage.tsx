@@ -1,4 +1,4 @@
-import { FileText, Plus, Search } from 'lucide-react'
+import { FileText, Plus, Search, UserCheck } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
@@ -10,6 +10,7 @@ import { cn, formatDate, formatDateTime, formatMoney } from '@/lib/utils'
 import { useCan } from '@/stores/auth'
 import type { EmployeeRequest, RequestStatus, RequestType } from '@/types/api'
 
+import { DeputyModal } from './DeputyModal'
 import { LeaveCalendar } from './LeaveCalendar'
 import { REQUEST_TYPES, STATUS_TONE } from './meta'
 import { RequestForm } from './RequestForm'
@@ -33,6 +34,7 @@ export default function RequestsPage() {
   const [q, setQ] = useState('')
   const [page, setPage] = useState(1)
   const [creating, setCreating] = useState(false)
+  const [deputy, setDeputy] = useState(false)
   const openId = Number(params.get('open')) || null
   const scope = tab === 'calendar' ? 'mine' : tab
   const list = useRequests({ scope, status, type, q, page })
@@ -80,7 +82,12 @@ export default function RequestsPage() {
       <PageHeader
         title={t('requests.title')}
         description={t('requests.subtitle')}
-        actions={<Button icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>{t('requests.new')}</Button>}
+        actions={
+          <>
+            {approver && <Button variant="secondary" icon={<UserCheck className="size-4" />} onClick={() => setDeputy(true)}>{t('requests.deputy')}</Button>}
+            <Button icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>{t('requests.new')}</Button>
+          </>
+        }
       />
 
       {balance && (
@@ -96,6 +103,9 @@ export default function RequestsPage() {
             <Card key={key} className="p-4">
               <div className="text-xs text-slate-500">{t(`requests.balance.${key}`, { year: balance.year })}</div>
               <div className={cn('mt-1 text-2xl font-semibold', color)}>{t('requests.days_count', { count: value })}</div>
+              {key === 'entitled' && balance.carried !== 0 && (
+                <div className="mt-0.5 text-xs text-slate-500">{t('requests.with_carried', { base: balance.base, carried: balance.carried })}</div>
+              )}
             </Card>
           ))}
         </div>
@@ -155,6 +165,7 @@ export default function RequestsPage() {
         </Card>
       )}
 
+      {deputy && <DeputyModal onClose={() => setDeputy(false)} />}
       {openId && <RequestModal id={openId} onClose={() => setOpen(null)} />}
       {creating && (
         <RequestForm

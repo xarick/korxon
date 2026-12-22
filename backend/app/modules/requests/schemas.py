@@ -25,6 +25,24 @@ class Decision(InputSchema):
     comment: str | None = Field(None, max_length=2000)
 
 
+class CancelIn(InputSchema):
+    reason: str | None = Field(None, max_length=2000)
+
+
+class DelegationCreate(InputSchema):
+    deputy_id: int
+    start_date: date
+    end_date: date
+
+
+class DelegationRead(ReadSchema):
+    id: int
+    user: UserMini
+    deputy: UserMini
+    start_date: date
+    end_date: date
+
+
 class ApprovalRead(ReadSchema):
     id: int
     step: int
@@ -50,6 +68,8 @@ class RequestRead(ReadSchema):
     reason: str | None
     created_at: datetime
     decided_at: datetime | None
+    cancelled_by: UserMini | None
+    cancel_reason: str | None
     # Hozir qaysi bosqichda (yakunlangan bo'lsa — None)
     current_stage: ApprovalStage | None = None
     # Joriy foydalanuvchi uchun
@@ -63,7 +83,9 @@ class RequestDetail(RequestRead):
 
 class VacationBalance(ReadSchema):
     year: int
-    entitled: int  # yillik ta'til kunlari
+    entitled: int  # jami: yillik kunlar + o'tgan yildan qolgani
+    base: int  # yillik ta'til kunlari
+    carried: int  # o'tgan yildan qolgan (yoki tuzatish)
     used: int  # tasdiqlangan
     pending: int  # ko'rib chiqilmoqda
     remaining: int
@@ -76,3 +98,19 @@ class CalendarEntry(ReadSchema):
     type: RequestType | None  # ko'rish huquqi bo'lmasa — None («ishda emas»)
     start_date: date
     end_date: date
+
+
+class EmployeeVacation(VacationBalance):
+    """HR uchun: xodimning ta'til hisobi va uni tahrirlash qiymatlari."""
+
+    vacation_days: int | None  # shaxsiy norma (None — tashkilot bo'yicha)
+    default_days: int
+    note: str | None
+    previous_remaining: int  # o'tgan yildan ishlatilmay qolgan kunlar (taklif)
+
+
+class EmployeeVacationUpdate(InputSchema):
+    year: int = Field(ge=2000, le=2100)
+    vacation_days: int | None = Field(None, ge=1, le=366)
+    carried: int = Field(0, ge=-366, le=366)
+    note: str | None = Field(None, max_length=500)

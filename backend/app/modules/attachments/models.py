@@ -1,4 +1,4 @@
-"""Biriktirilgan fayllar: vazifa, e'lon va arizalarga.
+"""Biriktirilgan fayllar: vazifa, e'lon, ariza, hujjat, maqola, murojaat va darslarga.
 
 Fayl diskda (`settings.storage_dir`) saqlanadi, bazada — faqat ma'lumoti. Kim ko'rishi va
 yuklashi egasining (vazifa, e'lon, ariza) qoidalaridan olinadi.
@@ -17,6 +17,10 @@ class OwnerType(StrEnum):
     TASK = "task"
     ANNOUNCEMENT = "announcement"
     REQUEST = "request"
+    DOCUMENT = "document"  # imzolangan nusxa, ilovalar
+    ARTICLE = "article"
+    TICKET = "ticket"
+    LESSON = "lesson"
 
 
 class Attachment(TimestampMixin, Base):

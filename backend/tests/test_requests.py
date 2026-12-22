@@ -117,7 +117,15 @@ async def test_vacation_goes_through_manager_then_hr(client: AsyncClient, sessio
     assert (await _decide(client, hr, request_id)).status_code == 400  # allaqachon hal qilingan
 
     balance = (await client.get(f"/requests/balance?year={NEXT_YEAR}", headers=seller)).json()
-    assert balance == {"year": NEXT_YEAR, "entitled": 21, "used": 10, "pending": 0, "remaining": 11}
+    assert balance == {
+        "year": NEXT_YEAR,
+        "entitled": 21,
+        "base": 21,
+        "carried": 0,
+        "used": 10,
+        "pending": 0,
+        "remaining": 11,
+    }
 
 
 async def test_reject_needs_comment_and_skips_remaining_steps(

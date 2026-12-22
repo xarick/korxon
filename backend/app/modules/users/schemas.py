@@ -38,6 +38,7 @@ class UserRead(ReadSchema):
     language: str
     is_active: bool
     telegram_linked: bool
+    totp_enabled: bool
     email_notifications: bool
     telegram_username: str | None
     employee_id: int | None

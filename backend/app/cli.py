@@ -29,6 +29,7 @@ from app.demo import seed
 from app.demo.data import DEMO_ACCOUNTS, DEMO_PASSWORD
 from app.modules.access.service import sync_system_roles
 from app.modules.users.models import User
+from app.modules.users.service import clear_totp
 
 cli = typer.Typer(help="Korxon boshqaruv buyruqlari", no_args_is_help=True)
 
@@ -174,6 +175,7 @@ def create_superadmin(
             user.is_active = True
             user.password_hash = hash_password(password)
             user.password_changed_at = utcnow()
+            clear_totp(user)  # serverga kira oladigan odam uchun: telefon yo'qolganda ham kirish
             await session.commit()
             return action
 

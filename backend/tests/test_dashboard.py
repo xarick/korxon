@@ -42,6 +42,11 @@ async def test_personal_and_org_dashboard(
         "surveys": 1,
         "review": 0,
         "requests": 0,
+        "interviews": 0,
+        "documents": 0,
+        "onboarding": 0,
+        "helpdesk": 0,
+        "courses": 0,
     }
 
     assert (await client.get("/dashboard/stats", headers=h)).status_code == 403

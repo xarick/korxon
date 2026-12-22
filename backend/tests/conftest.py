@@ -19,7 +19,9 @@ os.environ["SMTP_HOST"] = ""
 from app.core.config import settings  # noqa: E402
 
 _base_url, _, _db_name = settings.database_url.rpartition("/")
-TEST_DATABASE_URL = f"{_base_url}/{_db_name.split('?')[0]}_test"
+# pytest-xdist bilan parallel ishlaganda har bir jarayonga alohida baza
+_worker = os.environ.get("PYTEST_XDIST_WORKER", "")
+TEST_DATABASE_URL = f"{_base_url}/{_db_name.split('?')[0]}_test{_worker and f'_{_worker}'}"
 settings.database_url = TEST_DATABASE_URL
 
 import asyncpg  # noqa: E402
@@ -32,7 +34,7 @@ from sqlalchemy.pool import NullPool  # noqa: E402
 import app.core.database as database  # noqa: E402
 from app.core.database import Base  # noqa: E402
 from app.core.permissions import Role  # noqa: E402
-from app.core.ratelimit import candidate_login_guard, employee_login_guard  # noqa: E402
+from app.core.ratelimit import candidate_login_guard, employee_login_guard, reset_guard  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.main import app  # noqa: E402
 from app.modules.access.service import sync_system_roles  # noqa: E402
@@ -60,7 +62,10 @@ async def _database() -> AsyncIterator[None]:
     engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
     database.engine = engine
     database.SessionLocal.configure(bind=engine)
-    async with engine.begin() as conn:
+    async with engine.connect() as conn:
+        # Har bir buyruq alohida tranzaksiyada: aks holda parallel jarayonlar PostgreSQL'ning
+        # qulflar chegarasidan (max_locks_per_transaction) oshib ketadi
+        await conn.execution_options(isolation_level="AUTOCOMMIT")
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
     yield
@@ -71,6 +76,7 @@ async def _database() -> AsyncIterator[None]:
 async def _clean_tables() -> AsyncIterator[None]:
     employee_login_guard.clear()
     candidate_login_guard.clear()
+    reset_guard.clear()
     async with database.SessionLocal() as s:
         await sync_system_roles(s)
         await s.commit()

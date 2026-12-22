@@ -8,6 +8,9 @@ import {
   CalendarDays,
   ChevronRight,
   ClipboardCheck,
+  FileSignature,
+  GraduationCap,
+  ListChecks,
   Megaphone,
   Network,
   Plane,
@@ -22,12 +25,19 @@ import { Link } from 'react-router'
 
 import { useDashboard, useMyDashboard } from '@/api/resources'
 import { Avatar, Badge, Card, CardHeader, EmptyState, ErrorState, PageHeader, PageLoader } from '@/components/ui'
+import { useModules } from '@/features/modules/modules'
 import { TodayCard } from '@/features/attendance/TodayCard'
 import { isOverdue, PRIORITY_TONE, STATUS_DOT } from '@/features/tasks/meta'
 import { errorMessage } from '@/lib/api'
 import { cn, deptName, formatDate, formatDayMonth, localized, positionTitle } from '@/lib/utils'
 import { useAuth, useCan } from '@/stores/auth'
 import type { EmployeeCard } from '@/types/api'
+
+const TODO_META = {
+  document: { icon: FileSignature, tone: 'bg-sky-50 text-sky-700' },
+  onboarding: { icon: ListChecks, tone: 'bg-amber-50 text-amber-700' },
+  course: { icon: GraduationCap, tone: 'bg-brand-50 text-brand-700' },
+}
 
 function Stat({
   label,
@@ -98,6 +108,7 @@ export default function DashboardPage() {
   const { t } = useTranslation()
   const me = useAuth((s) => s.me)
   const can = useCan()
+  const enabled = useModules()
   const { data, isLoading, error, refetch } = useMyDashboard()
 
   if (isLoading) return <PageLoader />
@@ -107,77 +118,97 @@ export default function DashboardPage() {
   const openTasks = Object.values(data.tasks_by_status).reduce((a, b) => a + (b ?? 0), 0)
   // Xodim ismi «Familiya Ism Otasining ismi» tartibida; xodimga bog'lanmagan hisobda ism erkin yoziladi
   const firstName = me?.employee?.full_name.split(' ')[1] ?? me?.user.full_name ?? ''
-  const todo = data.assessments.length + data.surveys.length
+  const todo = data.assessments.length + data.surveys.length + data.todos.length
 
   return (
     <>
       <PageHeader title={t('dashboard.greeting', { name: firstName })} description={t('dashboard.subtitle')} />
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
-        <Stat label={t('dashboard.my_open_tasks')} value={openTasks} icon={SquareKanban} tone="bg-brand-50 text-brand-700" to="/tasks?scope=assigned" />
-        <Stat label={t('dashboard.my_overdue')} value={data.tasks_overdue} icon={AlertTriangle} tone="bg-red-50 text-red-600" to="/tasks?scope=assigned" alert />
-        <Stat label={t('dashboard.unread_announcements')} value={data.announcements_unread} icon={Megaphone} tone="bg-amber-50 text-amber-700" to="/announcements" />
+        {enabled('tasks') && <Stat label={t('dashboard.my_open_tasks')} value={openTasks} icon={SquareKanban} tone="bg-brand-50 text-brand-700" to="/tasks?scope=assigned" />}
+        {enabled('tasks') && <Stat label={t('dashboard.my_overdue')} value={data.tasks_overdue} icon={AlertTriangle} tone="bg-red-50 text-red-600" to="/tasks?scope=assigned" alert />}
+        {enabled('announcements') && <Stat label={t('dashboard.unread_announcements')} value={data.announcements_unread} icon={Megaphone} tone="bg-amber-50 text-amber-700" to="/announcements" />}
         <Stat label={t('dashboard.waiting_for_me')} value={todo} icon={ClipboardCheck} tone="bg-emerald-50 text-emerald-700" />
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-3">
         <div className="min-w-0 space-y-6 lg:col-span-2">
-          <TodayCard className="lg:hidden" />
-          <Card>
-            <CardHeader title={t('dashboard.my_tasks')} actions={<MoreLink to="/tasks?scope=assigned" />} />
-            {data.my_tasks.length ? (
-              <ul className="divide-y divide-slate-100">
-                {data.my_tasks.map((task) => {
-                  const overdue = isOverdue(task)
-                  return (
-                    <li key={task.id}>
-                      <Link to={`/tasks?open=${task.id}`} className="flex items-center gap-3 px-5 py-3 hover:bg-slate-50">
-                        <span className={cn('size-2.5 shrink-0 rounded-full', STATUS_DOT[task.status])} title={t(`tasks.status.${task.status}`)} />
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-900">{task.title}</span>
-                        <Badge tone={PRIORITY_TONE[task.priority]}>{t(`tasks.priority.${task.priority}`)}</Badge>
-                        {task.due_date && (
-                          <span className={cn('inline-flex shrink-0 items-center gap-1 text-xs', overdue ? 'font-medium text-red-600' : 'text-slate-500')}>
-                            <CalendarDays className="size-3.5" />
-                            {formatDayMonth(task.due_date)}
-                          </span>
-                        )}
+          {enabled('attendance') && <TodayCard className="lg:hidden" />}
+          {enabled('tasks') && (
+            <Card>
+              <CardHeader title={t('dashboard.my_tasks')} actions={<MoreLink to="/tasks?scope=assigned" />} />
+              {data.my_tasks.length ? (
+                <ul className="divide-y divide-slate-100">
+                  {data.my_tasks.map((task) => {
+                    const overdue = isOverdue(task)
+                    return (
+                      <li key={task.id}>
+                        <Link to={`/tasks?open=${task.id}`} className="flex items-center gap-3 px-5 py-3 hover:bg-slate-50">
+                          <span className={cn('size-2.5 shrink-0 rounded-full', STATUS_DOT[task.status])} title={t(`tasks.status.${task.status}`)} />
+                          <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-900">{task.title}</span>
+                          <Badge tone={PRIORITY_TONE[task.priority]}>{t(`tasks.priority.${task.priority}`)}</Badge>
+                          {task.due_date && (
+                            <span className={cn('inline-flex shrink-0 items-center gap-1 text-xs', overdue ? 'font-medium text-red-600' : 'text-slate-500')}>
+                              <CalendarDays className="size-3.5" />
+                              {formatDayMonth(task.due_date)}
+                            </span>
+                          )}
+                        </Link>
+                      </li>
+                    )
+                  })}
+                </ul>
+              ) : (
+                <EmptyState icon={<SquareKanban className="size-6" />} title={t('dashboard.no_tasks')} description={t('dashboard.no_tasks_hint')} />
+              )}
+            </Card>
+          )}
+
+          {enabled('announcements') && (
+            <Card>
+              <CardHeader title={t('nav.announcements')} actions={<MoreLink to="/announcements" />} />
+              {data.announcements.length ? (
+                <ul className="divide-y divide-slate-100">
+                  {data.announcements.map((a) => (
+                    <li key={a.id}>
+                      <Link to={`/announcements?open=${a.id}`} className="flex items-center gap-3 px-5 py-3 hover:bg-slate-50">
+                        <span className={cn('size-2 shrink-0 rounded-full', a.is_read ? 'bg-transparent' : 'bg-brand-600')} />
+                        <span className={cn('min-w-0 flex-1 truncate text-sm', a.is_read ? 'text-slate-600' : 'font-semibold text-slate-900')}>{a.title}</span>
+                        {a.is_important && <Badge tone="red">{t('announcements.important')}</Badge>}
+                        <span className="shrink-0 text-xs text-slate-400">{formatDayMonth(a.created_at)}</span>
                       </Link>
                     </li>
-                  )
-                })}
-              </ul>
-            ) : (
-              <EmptyState icon={<SquareKanban className="size-6" />} title={t('dashboard.no_tasks')} description={t('dashboard.no_tasks_hint')} />
-            )}
-          </Card>
-
-          <Card>
-            <CardHeader title={t('nav.announcements')} actions={<MoreLink to="/announcements" />} />
-            {data.announcements.length ? (
-              <ul className="divide-y divide-slate-100">
-                {data.announcements.map((a) => (
-                  <li key={a.id}>
-                    <Link to={`/announcements?open=${a.id}`} className="flex items-center gap-3 px-5 py-3 hover:bg-slate-50">
-                      <span className={cn('size-2 shrink-0 rounded-full', a.is_read ? 'bg-transparent' : 'bg-brand-600')} />
-                      <span className={cn('min-w-0 flex-1 truncate text-sm', a.is_read ? 'text-slate-600' : 'font-semibold text-slate-900')}>{a.title}</span>
-                      {a.is_important && <Badge tone="red">{t('announcements.important')}</Badge>}
-                      <span className="shrink-0 text-xs text-slate-400">{formatDayMonth(a.created_at)}</span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="px-5 py-8 text-center text-sm text-slate-500">{t('announcements.empty')}</p>
-            )}
-          </Card>
+                  ))}
+                </ul>
+              ) : (
+                <p className="px-5 py-8 text-center text-sm text-slate-500">{t('announcements.empty')}</p>
+              )}
+            </Card>
+          )}
         </div>
 
         <div className="min-w-0 space-y-6">
-          <TodayCard className="hidden lg:block" />
+          {enabled('attendance') && <TodayCard className="hidden lg:block" />}
           <Card>
             <CardHeader title={t('dashboard.waiting_for_me')} />
             {todo ? (
               <ul className="divide-y divide-slate-100">
+                {data.todos.map((x) => {
+                  const { icon: Icon, tone } = TODO_META[x.kind]
+                  return (
+                    <li key={`${x.kind}${x.id}`}>
+                      <Link to={x.link} className="flex items-center gap-3 px-5 py-3 hover:bg-slate-50">
+                        <span className={cn('rounded-lg p-2', tone)}><Icon className="size-4" /></span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium text-slate-900">{x.title}</span>
+                          <span className={cn('block truncate text-xs', x.due_date && x.due_date < today ? 'text-red-600' : 'text-slate-500')}>
+                            {[t(`dashboard.todo.${x.kind}`), x.subtitle, x.due_date && t('tests.due', { date: formatDate(x.due_date) })].filter(Boolean).join(' · ')}
+                          </span>
+                        </span>
+                      </Link>
+                    </li>
+                  )
+                })}
                 {data.assessments.map((a) => (
                   <li key={`a${a.id}`}>
                     <Link to="/tests" className="flex items-center gap-3 px-5 py-3 hover:bg-slate-50">
@@ -231,6 +262,7 @@ export default function DashboardPage() {
 
 function OrgSection() {
   const { t } = useTranslation()
+  const enabled = useModules()
   const { data } = useDashboard()
   if (!data) return null
   const maxDept = Math.max(1, ...data.by_department.map((d) => d.count))
@@ -243,10 +275,10 @@ function OrgSection() {
         <Stat label={t('dashboard.new_this_month')} value={data.new_this_month} icon={UserPlus} tone="bg-emerald-50 text-emerald-700" />
         <Stat label={t('dashboard.on_leave')} value={data.on_leave} icon={Plane} tone="bg-amber-50 text-amber-700" />
         <Stat label={t('dashboard.on_probation')} value={data.on_probation} icon={CalendarClock} tone="bg-violet-50 text-violet-700" />
-        <Stat label={t('dashboard.tasks_open')} value={data.tasks_open} icon={SquareKanban} tone="bg-sky-50 text-sky-700" to="/tasks" />
-        <Stat label={t('dashboard.tasks_overdue')} value={data.tasks_overdue} icon={AlertTriangle} tone="bg-red-50 text-red-600" to="/tasks" alert />
-        <Stat label={t('dashboard.candidates_active')} value={data.candidates_active} icon={UserSearch} tone="bg-teal-50 text-teal-700" to="/candidates" />
-        <Stat label={t('dashboard.pending_review')} value={data.attempts_pending_review} icon={ClipboardCheck} tone="bg-orange-50 text-orange-700" to="/tests/manage" alert />
+        {enabled('tasks') && <Stat label={t('dashboard.tasks_open')} value={data.tasks_open} icon={SquareKanban} tone="bg-sky-50 text-sky-700" to="/tasks" />}
+        {enabled('tasks') && <Stat label={t('dashboard.tasks_overdue')} value={data.tasks_overdue} icon={AlertTriangle} tone="bg-red-50 text-red-600" to="/tasks" alert />}
+        {enabled('candidates') && <Stat label={t('dashboard.candidates_active')} value={data.candidates_active} icon={UserSearch} tone="bg-teal-50 text-teal-700" to="/candidates" />}
+        {enabled('assessments') && <Stat label={t('dashboard.pending_review')} value={data.attempts_pending_review} icon={ClipboardCheck} tone="bg-orange-50 text-orange-700" to="/tests/manage" alert />}
       </div>
       <div className="mt-4 grid grid-cols-3 gap-3 sm:gap-4">
         <Stat label={t('dashboard.branches')} value={data.branches_total} icon={Building} tone="bg-slate-100 text-slate-700" to="/structure" />

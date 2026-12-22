@@ -18,6 +18,7 @@ from app.core.database import Base, utcnow
 from app.core.security import hash_password
 from app.demo import data
 from app.demo.content import add_content
+from app.demo.modules import add_modules
 from app.modules.access.service import sync_system_roles
 from app.modules.attachments.models import OwnerType
 from app.modules.employees.enums import (
@@ -342,6 +343,7 @@ async def seed(session: AsyncSession) -> dict[str, int]:
 
     _add_tasks(session, users, key_people)
     content = await add_content(session, users, departments)
+    content |= await add_modules(session, users, departments, key_people)
     await session.commit()
     return {
         "branches": len(branches),

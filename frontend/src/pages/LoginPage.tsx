@@ -7,13 +7,14 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router'
 import { bootstrapSession, login, useMeta } from '@/api/auth'
 import { LanguageSwitcher } from '@/components/layout/LanguageSwitcher'
 import { Button, Field, Input, PageLoader } from '@/components/ui'
-import { errorMessage } from '@/lib/api'
+import { errorCode, errorMessage } from '@/lib/api'
 import { localized } from '@/lib/utils'
 import { useAuth } from '@/stores/auth'
 
 interface FormValues {
   login: string
   password: string
+  code: string
 }
 
 export default function LoginPage() {
@@ -24,7 +25,9 @@ export default function LoginPage() {
   const { data: meta } = useMeta()
   const [error, setError] = useState<string | null>(null)
   const [showPassword, setShowPassword] = useState(false)
-  const { register, handleSubmit, setValue, formState } = useForm<FormValues>()
+  // Parol to'g'ri, lekin ikki bosqichli kirish kodi kerak
+  const [needCode, setNeedCode] = useState(false)
+  const { register, handleSubmit, setValue, formState } = useForm<FormValues>({ defaultValues: { login: '', password: '', code: '' } })
 
   useEffect(() => {
     if (status === 'unknown') void bootstrapSession()
@@ -37,9 +40,13 @@ export default function LoginPage() {
   const onSubmit = async (values: FormValues) => {
     setError(null)
     try {
-      await login(values.login.trim(), values.password)
+      await login(values.login.trim(), values.password, needCode ? values.code.trim() : undefined)
       navigate(from, { replace: true })
     } catch (e) {
+      if (errorCode(e) === 'auth.totp_required') {
+        setNeedCode(true)
+        return
+      }
       setError(errorMessage(e))
     }
   }
@@ -75,6 +82,12 @@ export default function LoginPage() {
             <p className="mt-1 text-sm text-slate-500">{t('auth.subtitle')}</p>
 
             <form onSubmit={handleSubmit(onSubmit)} className="mt-8 space-y-4" noValidate>
+              {needCode && (
+                <Field label={t('auth.code')} htmlFor="code" hint={t('auth.code_hint')}>
+                  <Input id="code" autoComplete="one-time-code" autoFocus maxLength={32} className="text-center text-lg tracking-widest" {...register('code', { required: needCode })} />
+                </Field>
+              )}
+              <div className={needCode ? 'hidden' : 'space-y-4'}>
               <Field label={t('auth.login')} htmlFor="login">
                 <Input
                   id="login"
@@ -103,10 +116,31 @@ export default function LoginPage() {
                   </button>
                 </div>
               </Field>
+              </div>
               {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
               <Button type="submit" className="w-full" loading={formState.isSubmitting} icon={<LogIn className="size-4" />}>
                 {t('auth.submit')}
               </Button>
+              {needCode ? (
+                <Button
+                  variant="ghost"
+                  className="w-full"
+                  onClick={() => {
+                    setNeedCode(false)
+                    setError(null)
+                    setValue('code', '')
+                    setValue('password', '')
+                  }}
+                >
+                  {t('common.back')}
+                </Button>
+              ) : (
+                meta?.password_reset_enabled && (
+                  <p className="text-center text-sm">
+                    <Link to="/forgot-password" className="font-medium text-brand-700 hover:underline">{t('auth.forgot')}</Link>
+                  </p>
+                )
+              )}
             </form>
 
             <p className="mt-6 text-center text-sm text-slate-500">

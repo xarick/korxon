@@ -38,7 +38,7 @@ api.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
     const original = error.config as RetryConfig | undefined
-    const isAuthCall = original?.url?.startsWith('/auth/login') || original?.url?.startsWith('/auth/refresh')
+    const isAuthCall = /^\/auth\/(login|refresh|forgot-password|reset-password)/.test(original?.url ?? '')
     if (error.response?.status === 401 && original && !original._retried && !isAuthCall) {
       original._retried = true
       const token = await refreshAccessToken()
@@ -60,6 +60,11 @@ export function errorMessage(error: unknown): string {
     if (detail && typeof detail === 'object' && 'message' in detail) return detail.message
   }
   return i18n.t('common.error')
+}
+
+/** Backend xatosining kodi (masalan `auth.totp_required`). */
+export function errorCode(error: unknown): string | undefined {
+  return axios.isAxiosError<ApiErrorBody>(error) ? error.response?.data?.detail?.code : undefined
 }
 
 /** 422 javobidagi maydon xatolari: { field: message }. */

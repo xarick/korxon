@@ -8,6 +8,9 @@ import { useOrganization, useSaveOrganization } from '@/api/resources'
 import { Button, Card, CardHeader, ErrorState, Field, InfoItem, Input, PageHeader, PageLoader, Select, Textarea } from '@/components/ui'
 import { LANGUAGES } from '@/i18n'
 import { errorMessage, fieldErrors } from '@/lib/api'
+import { LogoCard } from '@/features/organization/LogoCard'
+import { ModulesCard } from '@/features/modules/ModulesCard'
+import { RemindersCard } from '@/features/organization/RemindersCard'
 import { cn, formatDate } from '@/lib/utils'
 import { useCan } from '@/stores/auth'
 import type { Organization } from '@/types/api'
@@ -22,7 +25,6 @@ const SECTIONS: { key: string; fields: { name: Key; type?: 'textarea' | 'date' |
       { name: 'name_ru' },
       { name: 'short_name' },
       { name: 'legal_form' },
-      { name: 'logo_url', wide: true },
       { name: 'description', type: 'textarea', wide: true },
     ],
   },
@@ -90,6 +92,7 @@ export default function OrganizationPage() {
   })
 
   return (
+    <>
     <form onSubmit={onSubmit} noValidate>
       <PageHeader
         title={t('organization.title')}
@@ -133,5 +136,13 @@ export default function OrganizationPage() {
         ))}
       </div>
     </form>
+    {editable && !!data.id && (
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <LogoCard />
+        <RemindersCard />
+        <ModulesCard />
+      </div>
+    )}
+    </>
   )
 }

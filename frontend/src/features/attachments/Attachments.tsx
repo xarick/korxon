@@ -17,7 +17,7 @@ function formatSize(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
-/** Vazifa, e'lon yoki arizaga biriktirilgan fayllar. Kim yuklashi/o'chirishi — server aytadi. */
+/** Obyektga (vazifa, ariza, hujjat, maqola, murojaat, dars...) biriktirilgan fayllar. Kim yuklashi/o'chirishi — server aytadi. */
 export function Attachments({ owner, ownerId, className }: { owner: AttachmentOwner; ownerId: number; className?: string }) {
   const { t } = useTranslation()
   const { data, isLoading } = useAttachments(owner, ownerId)
@@ -72,13 +72,13 @@ export function Attachments({ owner, ownerId, className }: { owner: AttachmentOw
             return (
               <li key={a.id} className="flex items-center gap-3 px-3 py-2 text-sm">
                 <Icon className="size-4 shrink-0 text-slate-400" />
-                <button type="button" onClick={() => download(a)} className="min-w-0 flex-1 truncate text-left text-slate-800 hover:text-brand-700 hover:underline" title={a.filename}>
-                  {a.filename}
+                <button type="button" onClick={() => download(a)} className="group min-w-0 flex-1 text-left" title={a.filename}>
+                  <span className="block truncate text-slate-800 group-hover:text-brand-700 group-hover:underline">{a.filename}</span>
+                  <span className="block truncate text-xs text-slate-400">
+                    {formatSize(a.size)}
+                    {a.uploaded_by && ` · ${a.uploaded_by.full_name}`}
+                  </span>
                 </button>
-                <span className="hidden shrink-0 text-xs text-slate-400 sm:inline">
-                  {formatSize(a.size)}
-                  {a.uploaded_by && ` · ${a.uploaded_by.full_name}`}
-                </span>
                 <Button variant="ghost" size="sm" icon={<Download className="size-4" />} onClick={() => download(a)} aria-label={t('attachments.download')} />
                 {a.can_delete && (
                   <Button variant="ghost" size="sm" className="text-red-600" icon={<Trash2 className="size-4" />} onClick={() => del(a)} aria-label={t('attachments.delete')} />

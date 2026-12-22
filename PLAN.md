@@ -13,6 +13,8 @@ Ko'p tashkilotlarda xodimlar ro'yxati Excel'da, vazifalar Telegram'da, arizalar 
 - **Dashboard:** har bir rol o'ziga kerakli statistikani ko'radi
 - **Vazifalar:** Kanban doska, muddatlar, izohlar
 - **E'lonlar:** bo'lim yoki rolga mo'ljallangan xabarlar
+- **Hujjatlar:** buyruq, shartnoma va ma'lumotnomalar, tanishuv bilan
+- **Helpdesk:** IT va xo'jalik bo'limlariga murojaat
 - **Aktivlar va inventar:** kompyuter, jihoz va mebel hisobi, QR kod bilan
 - **Arizalar:** ta'til, xarajat va boshqa so'rovlarni yuborish va tasdiqlash
 
@@ -58,22 +60,29 @@ Arxitektura: **modulli monolit.** Backend bitta ilova, lekin har bir modul o'z a
    - Bildirishnomalar: portal ichida va Telegram bot orqali
    - Ikki til: o'zbek va rus
    - PWA (telefonga o'rnatish), demo rejim
-2. **Asosiy modullar** ⏳ jarayonda
-   - Vazifalar ✅ Kanban doska (sudrab ko'chirish), muddat va muhimlik, izohlar, bildirishnomalar
+2. **Asosiy modullar** ✅ tayyor
+   - Vazifalar ✅ Kanban doska (sudrab ko'chirish), loyihalar, muddat va muhimlik, checklist, takroriy vazifalar, kuzatuvchilar, izohlar, bildirishnomalar
    - E'lonlar ✅ auditoriya (bo'lim, rol, guruh, xodim), muhim/qadalgan, muddat, kim o'qimagani
    - RBAC ✅ tahrirlanadigan rollar, guruhlar, shaxsiy ruxsat/taqiq, ruxsatlar matritsasi
    - Dashboard ✅ shaxsiy vidjetlar (vazifalarim, e'lonlar, kutayotgan testlar) + tashkilot ko'rsatkichlari, menyuda raqamlar, Ctrl+K qidiruv
-   - Arizalar ✅ ta'til, kasallik, safar, xarajat, avans; tasdiqlash zanjiri, Telegram'dan tasdiqlash, ta'til qoldig'i va kalendari
+   - Arizalar ✅ ta'til, kasallik, safar, xarajat, avans; tasdiqlash zanjiri, o'rinbosar, Telegram'dan tasdiqlash, bekor qilish, ta'til qoldig'i (shaxsiy norma, ko'chirilgan kunlar) va kalendari
    - Aktivlar va inventar ✅ kimda/qachondan/holati, tarix, QR yorliqlar, ishdan bo'shaganlardagi jihozlar
-   - Tizim bo'ylab ✅ audit jurnali, biriktirilgan fayllar, email bildirishnomalar, zaxira nusxa (kunlik avtomatik)
-3. **Qo'shimcha modullar** ⏳ jarayonda
+   - Tizim bo'ylab ✅ audit jurnali, biriktirilgan fayllar, email bildirishnomalar, zaxira nusxa (kunlik avtomatik), kunlik eslatmalar
+   - Xavfsizlik ✅ ikki bosqichli kirish, parolni tiklash, faol qurilmalar, ishdan bo'shaganda hisobning yopilishi
+3. **Qo'shimcha modullar** ✅ tayyor
    - Testlar ✅ xodimlar va nomzodlar uchun: tanlov va ochiq savollar, vaqt chegarasi, avtomatik va qo'lda baholash
-   - Nomzodlar ✅ vaqtinchalik login-parol, alohida kirish (`/exam`), natijani faqat HR ko'radi
+   - Nomzodlar ✅ vakansiyalar, suhbatlar, ishga olish; vaqtinchalik login-parol, alohida kirish (`/exam`), natijani faqat HR ko'radi
    - So'rovnomalar ✅ anonim yoki ismli, 4 xil savol, natijalar grafigi
    - Bron qilish ✅ xona, mashina va jihozlar, kunlik jadval, to'qnashuvni tekshirish
    - Davomat va ish kalendari ✅ sayt va Telegram'dan belgilash, tabel va Excel eksport, bayramlar, ta'tilni bayramsiz hisoblash
-   - Mahsulotlar
-4. **O'qitish:** kurslar, bilimlar bazasi, onboarding
+   - Mahsulotlar (ombor) ✅ kirim, chiqim, ko'chirish, tuzatish, kam qolganda ogohlantirish, Excel, QR yorliqlar
+   - Hujjatlar ✅ shablonlar (matn yoki Word), Word/PDF, avtomatik raqam, «Tanishdim» va tanishuv varaqasi
+   - Helpdesk ✅ bo'limlar bo'yicha navbat, ijrochi, muddat, ichki izoh, baho
+   - Modullarni yoqish/o'chirish ✅ menyu, API, bot va eslatmalarda
+4. **O'qitish** ✅ tayyor
+   - Kurslar ✅ darslar, progress, yakuniy test, sertifikat (QR orqali tekshirish)
+   - Bilimlar bazasi ✅ Markdown, qidiruv, versiyalar
+   - Onboarding va offboarding ✅ reja, mas'ullar, aktivlarni qaytarish, hisobni yopish
 5. **Kelajakda:** AI yordamchi (bilimlar bazasi bo'yicha savol-javob), mobil versiya
 
 ## Litsenziya

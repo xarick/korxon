@@ -41,3 +41,15 @@ export function useRemove(url: string, invalidate: QueryKey[]) {
     onSuccess: () => refresh(qc, invalidate),
   })
 }
+
+/** Istalgan amal (POST/PUT/DELETE) va undan keyin yangilanadigan so'rovlar. */
+export function useAction<In, Out = unknown>(
+  fn: (input: In) => Promise<Out>,
+  invalidate: QueryKey[],
+) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => refresh(qc, invalidate),
+  })
+}

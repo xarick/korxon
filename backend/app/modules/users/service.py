@@ -110,6 +110,13 @@ async def _link_employee(session: AsyncSession, user: User, employee_id: int | N
     employee.user_id = user.id
 
 
+async def employee_of(session: AsyncSession, user_id: int) -> int | None:
+    """Hisobga bog'langan (o'chirilmagan) xodim."""
+    return await session.scalar(
+        select(Employee.id).where(Employee.user_id == user_id, Employee.deleted_at.is_(None))
+    )
+
+
 async def create_user(session: AsyncSession, actor: User, data: UserCreate) -> User:
     """Yangi hisob yaratadi."""
     _check_super_admin(actor, data.role)
@@ -139,6 +146,27 @@ async def create_user(session: AsyncSession, actor: User, data: UserCreate) -> U
     session.add(user)
     await session.flush()
     await _link_employee(session, user, data.employee_id)
+    return user
+
+
+def clear_totp(user: User) -> None:
+    """Ikki bosqichli kirishni o'chiradi."""
+    user.totp_secret = None
+    user.totp_enabled_at = None
+    user.totp_last_step = None
+    user.totp_recovery_hashes = []
+
+
+async def reset_totp(session: AsyncSession, actor: User, user_id: int) -> User:
+    """Telefonini yo'qotgan foydalanuvchining 2FA'sini admin o'chiradi."""
+    user = await get_user(session, user_id)
+    _check_super_admin(actor, user.role)
+    if user.id == actor.id:
+        # O'zinikini profilda, parol va kod bilan o'chiradi
+        raise BadRequest("auth.totp_disable_in_profile")
+    await guard_manage_user(session, actor, user)
+    clear_totp(user)
+    await revoke_all(session, user.id)
     return user
 
 

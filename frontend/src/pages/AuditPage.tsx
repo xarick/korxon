@@ -9,13 +9,14 @@ import { errorMessage } from '@/lib/api'
 import { cn, formatDateTime } from '@/lib/utils'
 import type { AuditAction, AuditEntry } from '@/types/api'
 
-const ACTIONS: AuditAction[] = ['create', 'update', 'delete', 'login', 'login_failed']
+const ACTIONS: AuditAction[] = ['create', 'update', 'delete', 'login', 'login_failed', 'password_reset']
 const ACTION_TONE: Record<AuditAction, Tone> = {
   create: 'green',
   update: 'blue',
   delete: 'red',
   login: 'gray',
   login_failed: 'amber',
+  password_reset: 'amber',
 }
 // Backend'dagi AUDITED_TABLES
 const ENTITY_TYPES = [
@@ -29,16 +30,33 @@ const ENTITY_TYPES = [
   'departments',
   'positions',
   'tasks',
+  'projects',
   'announcements',
   'assessments',
   'candidates',
+  'vacancies',
+  'interviews',
   'surveys',
   'employee_requests',
+  'approval_delegations',
+  'vacation_adjustments',
   'assets',
   'booking_resources',
   'bookings',
   'attendance',
   'calendar_days',
+  'document_templates',
+  'documents',
+  'onboarding_templates',
+  'onboarding_processes',
+  'knowledge_categories',
+  'knowledge_articles',
+  'helpdesk_categories',
+  'helpdesk_tickets',
+  'courses',
+  'warehouses',
+  'warehouse_products',
+  'stock_movements',
 ]
 // Qaysi maydon nomlari qaysi bo'lim tarjimasida
 const FIELD_NAMESPACES: Record<string, string> = {

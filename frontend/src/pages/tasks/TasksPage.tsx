@@ -1,10 +1,10 @@
-import { CalendarDays, MessageSquare, Plus, Search } from 'lucide-react'
+import { CalendarDays, FolderKanban, ListChecks, MessageSquare, Plus, Repeat, Search } from 'lucide-react'
 import { useEffect, useMemo, useState, type DragEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 
-import { useMoveTask, useTasks, type TaskFilters, type TaskScope } from '@/api/resources'
+import { useMoveTask, useProjects, useTasks, type TaskFilters, type TaskScope } from '@/api/resources'
 import { Avatar, Badge, Button, Card, ErrorState, Input, PageHeader, PageLoader, Select, Tabs } from '@/components/ui'
 import { DepartmentSelect } from '@/features/employees/selects'
 import { groupByStatus, isOverdue, PRIORITY_TONE, sortOrderBetween, STATUS_DOT, TASK_PRIORITIES, TASK_STATUSES } from '@/features/tasks/meta'
@@ -12,6 +12,7 @@ import { errorMessage } from '@/lib/api'
 import { cn, formatDayMonth } from '@/lib/utils'
 import type { Task, TaskPriority, TaskStatus } from '@/types/api'
 
+import { ProjectsModal } from './ProjectsModal'
 import { TaskModal } from './TaskModal'
 
 /** Kartochka qayerga tashlanmoqda: ustun va qaysi kartochkadan oldin (null — oxiriga). */
@@ -28,12 +29,15 @@ export default function TasksPage() {
   const [dragId, setDragId] = useState<number | null>(null)
   const [drop, setDrop] = useState<DropTarget | null>(null)
   const move = useMoveTask()
+  const [managing, setManaging] = useState(false)
+  const { data: projects } = useProjects()
 
   const filters: TaskFilters = {
     scope: (params.get('scope') as TaskScope) || 'all',
     q: params.get('q') ?? '',
     priority: (params.get('priority') as TaskPriority) || '',
     department_id: Number(params.get('department_id')) || '',
+    project_id: Number(params.get('project_id')) || '',
   }
   const openId = Number(params.get('open')) || null
 
@@ -94,7 +98,7 @@ export default function TasksPage() {
     if (drop?.status !== status) setDrop({ status, beforeId: null })
   }
 
-  const hasFilters = !!(filters.q || filters.priority || filters.department_id)
+  const hasFilters = !!(filters.q || filters.priority || filters.department_id || filters.project_id)
 
   return (
     <>
@@ -102,9 +106,16 @@ export default function TasksPage() {
         title={t('tasks.title')}
         description={t('tasks.subtitle')}
         actions={
+          <>
+          {projects && (projects.can_create || projects.items.length > 0) && (
+            <Button variant="secondary" icon={<FolderKanban className="size-4" />} onClick={() => setManaging(true)}>
+              {t('tasks.projects')}
+            </Button>
+          )}
           <Button icon={<Plus className="size-4" />} onClick={() => setCreating('todo')}>
             {t('tasks.add')}
           </Button>
+          </>
         }
       />
 
@@ -115,10 +126,11 @@ export default function TasksPage() {
           { value: 'all', label: t('tasks.scope.all') },
           { value: 'assigned', label: t('tasks.scope.assigned') },
           { value: 'created', label: t('tasks.scope.created') },
+          { value: 'watching', label: t('tasks.scope.watching') },
         ]}
       />
 
-      <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.6fr_1fr_1.4fr_auto]">
+      <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.6fr_1fr_1.2fr_1.2fr_auto]">
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" />
           <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('tasks.search')} className="pl-9" />
@@ -136,12 +148,22 @@ export default function TasksPage() {
           onChange={(e) => update({ department_id: e.target.value })}
           placeholder={t('employees.all_departments')}
         />
+        {!!projects?.items.length && (
+          <Select value={filters.project_id} onChange={(e) => update({ project_id: e.target.value })} aria-label={t('tasks.project')}>
+            <option value="">{t('tasks.all_projects')}</option>
+            {projects.items.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </Select>
+        )}
         {hasFilters && (
           <Button
             variant="ghost"
             onClick={() => {
               setSearch('')
-              update({ q: null, priority: null, department_id: null })
+              update({ q: null, priority: null, department_id: null, project_id: null })
             }}
           >
             {t('common.reset')}
@@ -210,7 +232,8 @@ export default function TasksPage() {
         </div>
       )}
 
-      {creating && <TaskModal taskId={null} initialStatus={creating} onClose={() => setCreating(null)} />}
+      {managing && <ProjectsModal onClose={() => setManaging(false)} />}
+      {creating && <TaskModal taskId={null} initialStatus={creating} initialProject={filters.project_id || undefined} onClose={() => setCreating(null)} />}
       {openId && <TaskModal taskId={openId} onClose={() => update({ open: null })} />}
     </>
   )
@@ -256,11 +279,23 @@ function TaskCard({ task, dragging, onOpen, onDragStart, onDragEnd }: TaskCardPr
       <p className={cn('text-sm font-medium break-words text-slate-900', task.status === 'done' && 'text-slate-500 line-through')}>
         {task.title}
       </p>
+      {task.project && <p className="mt-1 truncate text-xs text-slate-500">{task.project.name}</p>}
       <div className="mt-2.5 flex items-center gap-3 text-xs text-slate-500">
         {task.due_date && (
           <span className={cn('inline-flex items-center gap-1', overdue && 'font-medium text-red-600')}>
             <CalendarDays className="size-3.5" />
             {formatDayMonth(task.due_date)}
+          </span>
+        )}
+        {task.recurrence && (
+          <span title={t(`tasks.recurrences.${task.recurrence}`)}>
+            <Repeat className="size-3.5" aria-label={t(`tasks.recurrences.${task.recurrence}`)} />
+          </span>
+        )}
+        {task.checklist_total > 0 && (
+          <span className={cn('inline-flex items-center gap-1', task.checklist_done === task.checklist_total && 'text-emerald-600')}>
+            <ListChecks className="size-3.5" />
+            {task.checklist_done}/{task.checklist_total}
           </span>
         )}
         {task.comments_count > 0 && (

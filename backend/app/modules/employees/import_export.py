@@ -532,7 +532,7 @@ async def import_employees(
                 existing_id = await _find_existing(session, data)
                 if existing_id:
                     await service.update_employee(
-                        session, existing_id, EmployeeUpdate(**data), partial=False
+                        session, actor, existing_id, EmployeeUpdate(**data), partial=False
                     )
                     updated += 1
                 else:

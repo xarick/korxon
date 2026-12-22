@@ -7,6 +7,7 @@ import { useCancelRequest, useDecideRequest, useRequest } from '@/api/resources'
 import { Avatar, Badge, Button, confirm, ErrorState, Field, InfoItem, Modal, Spinner, Textarea } from '@/components/ui'
 import { errorMessage } from '@/lib/api'
 import { cn, deptName, formatDate, formatDateTime, formatMoney } from '@/lib/utils'
+import { useAuth } from '@/stores/auth'
 import type { RequestApproval, RequestDetail } from '@/types/api'
 import { Attachments } from '@/features/attachments/Attachments'
 
@@ -48,6 +49,13 @@ export function RequestModal({ id, onClose }: { id: number; onClose: () => void 
             <div>
               <div className="mb-1 text-xs font-medium tracking-wide text-slate-500 uppercase">{t('requests.reason')}</div>
               <p className="text-sm whitespace-pre-line text-slate-800">{r.reason}</p>
+            </div>
+          )}
+
+          {r.status === 'cancelled' && r.cancelled_by && (
+            <div className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              {t('requests.cancelled_by', { name: r.cancelled_by.full_name })}
+              {r.cancel_reason && <p className="mt-1 whitespace-pre-line">{r.cancel_reason}</p>}
             </div>
           )}
 
@@ -102,24 +110,31 @@ function Actions({ r }: { r: RequestDetail }) {
   const { t } = useTranslation()
   const decide = useDecideRequest(r.id)
   const cancel = useCancelRequest(r.id)
-  const [rejecting, setRejecting] = useState(false)
+  const myId = useAuth((s) => s.me?.user.id)
+  const [asking, setAsking] = useState<'reject' | 'cancel' | null>(null)
   const [comment, setComment] = useState('')
 
   const run = async (approve: boolean) => {
     try {
       await decide.mutateAsync({ approve, comment: comment.trim() || null })
       toast.success(t(approve ? 'requests.approved_toast' : 'requests.rejected_toast'))
-      setRejecting(false)
+      setAsking(null)
       setComment('')
     } catch (e) {
       toast.error(errorMessage(e))
     }
   }
 
+  // Kutilayotgan o'z arizasi shunchaki qaytarib olinadi; tasdiqlanganini bekor qilishda sabab so'raladi
+  const own = r.requester.id === myId
+  const simple = own && r.status === 'pending'
+
   const withdraw = async () => {
-    if (!(await confirm({ title: t('requests.cancel'), message: t('requests.cancel_confirm'), danger: true }))) return
+    if (simple && !(await confirm({ title: t('requests.cancel'), message: t('requests.cancel_confirm'), danger: true }))) return
     try {
-      await cancel.mutateAsync(undefined)
+      await cancel.mutateAsync(comment.trim() || null)
+      setAsking(null)
+      setComment('')
       toast.success(t('requests.cancelled_toast'))
     } catch (e) {
       toast.error(errorMessage(e))
@@ -127,15 +142,18 @@ function Actions({ r }: { r: RequestDetail }) {
   }
 
   if (!r.can_decide && !r.can_cancel) return null
-  if (rejecting) {
+  if (asking) {
+    const rejecting = asking === 'reject'
     return (
       <div className="flex w-full flex-col gap-3">
-        <Field label={t('requests.reject_reason')} required>
+        <Field label={t(rejecting ? 'requests.reject_reason' : 'requests.cancel_reason')} required={rejecting || !own} hint={rejecting ? undefined : t('requests.cancel_approved_hint')}>
           <Textarea rows={3} value={comment} onChange={(e) => setComment(e.target.value)} autoFocus maxLength={2000} />
         </Field>
         <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={() => setRejecting(false)}>{t('common.cancel')}</Button>
-          <Button variant="danger" loading={decide.isPending} disabled={!comment.trim()} onClick={() => run(false)}>{t('requests.reject')}</Button>
+          <Button variant="secondary" onClick={() => setAsking(null)}>{t('common.back')}</Button>
+          <Button variant="danger" loading={decide.isPending || cancel.isPending} disabled={(rejecting || !own) && !comment.trim()} onClick={() => (rejecting ? run(false) : withdraw())}>
+            {t(rejecting ? 'requests.reject' : 'requests.cancel_approved')}
+          </Button>
         </div>
       </div>
     )
@@ -143,13 +161,13 @@ function Actions({ r }: { r: RequestDetail }) {
   return (
     <>
       {r.can_cancel && (
-        <Button variant="ghost" className="mr-auto text-red-600" icon={<Undo2 className="size-4" />} loading={cancel.isPending} onClick={withdraw}>
-          {t('requests.cancel')}
+        <Button variant="ghost" className="mr-auto text-red-600" icon={<Undo2 className="size-4" />} loading={cancel.isPending} onClick={simple ? withdraw : () => setAsking('cancel')}>
+          {t(simple ? 'requests.cancel' : 'requests.cancel_approved')}
         </Button>
       )}
       {r.can_decide && (
         <>
-          <Button variant="secondary" icon={<X className="size-4" />} onClick={() => setRejecting(true)}>{t('requests.reject')}</Button>
+          <Button variant="secondary" icon={<X className="size-4" />} onClick={() => setAsking('reject')}>{t('requests.reject')}</Button>
           <Button icon={<Check className="size-4" />} loading={decide.isPending} onClick={() => run(true)}>{t('requests.approve')}</Button>
         </>
       )}

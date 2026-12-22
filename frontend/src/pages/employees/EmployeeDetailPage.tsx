@@ -8,6 +8,9 @@ import { toast } from 'sonner'
 import { useDeleteEmployee, useEmployee, useSaveUser } from '@/api/resources'
 import { Avatar, Badge, Button, Card, CardHeader, confirm, ErrorState, Field, InfoItem, Input, Modal, PageLoader, Select } from '@/components/ui'
 import { SECTIONS, type FieldDef } from '@/features/employees/fields'
+import { PhotoEditor } from '@/features/employees/PhotoEditor'
+import { useModules } from '@/features/modules/modules'
+import { VacationCard } from '@/features/employees/VacationCard'
 import { errorMessage } from '@/lib/api'
 import { ROLES, STATUS_TONE } from '@/lib/constants'
 import { deptName, formatDate, formatMoney, localized, positionTitle } from '@/lib/utils'
@@ -32,7 +35,6 @@ function displayValue(employee: Employee, field: FieldDef, t: (key: string) => s
       return employee.manager ? <Link className="text-brand-700 hover:underline" to={`/employees/${employee.manager.id}`}>{employee.manager.full_name}</Link> : null
     default:
       if (field.name === 'salary') return formatMoney(value as string | null, (employee.salary_currency as string) || 'UZS')
-      if (field.name === 'photo_url') return null
       return (value as string | number | null) ?? null
   }
 }
@@ -94,9 +96,11 @@ export default function EmployeeDetailPage() {
   const { id } = useParams()
   const navigate = useNavigate()
   const can = useCan()
+  const enabled = useModules()
   const { data: employee, isLoading, error, refetch } = useEmployee(Number(id))
   const remove = useDeleteEmployee()
   const [accountOpen, setAccountOpen] = useState(false)
+  const myEmployeeId = useAuth((s) => s.me?.employee?.id)
 
   if (isLoading) return <PageLoader />
   if (error || !employee) return <ErrorState message={errorMessage(error)} onRetry={() => refetch()} />
@@ -117,7 +121,7 @@ export default function EmployeeDetailPage() {
   const order = ['personal', 'contacts', 'work', 'documents', 'address', 'education', 'bank', 'emergency', 'other']
   const sections = [...SECTIONS].sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key)).map((s) => ({
     ...s,
-    fields: s.fields.filter((f) => (employee.is_full || !f.private) && f.name !== 'photo_url' && !['last_name', 'first_name', 'middle_name'].includes(f.name)),
+    fields: s.fields.filter((f) => (employee.is_full || !f.private) && !['last_name', 'first_name', 'middle_name'].includes(f.name)),
   })).filter((s) => s.fields.length)
 
   return (
@@ -130,7 +134,11 @@ export default function EmployeeDetailPage() {
 
       <Card className="mb-6 p-5 sm:p-6">
         <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-          <Avatar name={employee.full_name} src={employee.photo_url} size="xl" />
+          {can('employees.write') || employee.id === myEmployeeId ? (
+            <PhotoEditor employeeId={employee.id} name={employee.full_name} src={employee.photo_url} />
+          ) : (
+            <Avatar name={employee.full_name} src={employee.photo_url} size="xl" />
+          )}
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl font-semibold text-slate-900">{employee.full_name}</h1>
@@ -180,11 +188,12 @@ export default function EmployeeDetailPage() {
             </dl>
           </Card>
         ))}
-        {can('assets.manage') && (
+        {can('assets.manage') && enabled('assets') && (
           <div className="lg:col-span-2">
             <EmployeeAssetsCard employeeId={employee.id} dismissed={employee.employment_status === 'dismissed'} />
           </div>
         )}
+        {can('requests.manage') && enabled('requests') && <VacationCard employeeId={employee.id} />}
         {employee.is_full && (
           <Card>
             <CardHeader title={t('employees.account')} />

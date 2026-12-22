@@ -46,27 +46,32 @@ class Viewer:
     user_id: int
     perms: frozenset[str]
     employee_id: int | None
-    department_id: int | None
+    # Rahbar uchun: o'z bo'limi va uning barcha ichki bo'limlari
+    department_ids: frozenset[int]
 
     @classmethod
-    def of(cls, user: User) -> "Viewer":
+    async def of(cls, session: AsyncSession, user: User) -> "Viewer":
         employee = user.employee
+        departments: frozenset[int] = frozenset()
+        if (
+            employee
+            and employee.department_id
+            and user.can(Perm.EMPLOYEES_READ_DEPARTMENT)
+            and not user.can(Perm.EMPLOYEES_READ_ALL)
+        ):
+            departments = frozenset(await department_subtree(session, employee.department_id))
         return cls(
             user_id=user.id,
             perms=user.permissions,
             employee_id=employee.id if employee else None,
-            department_id=employee.department_id if employee else None,
+            department_ids=departments,
         )
 
     def can_view_full(self, employee: Employee) -> bool:
         """Xodimning to'liq (maxfiy) ma'lumotini ko'ra oladimi."""
         if Perm.EMPLOYEES_READ_ALL in self.perms or employee.id == self.employee_id:
             return True
-        return (
-            Perm.EMPLOYEES_READ_DEPARTMENT in self.perms
-            and self.department_id is not None
-            and employee.department_id == self.department_id
-        )
+        return employee.department_id in self.department_ids
 
 
 def serialize(employee: Employee, viewer: Viewer) -> EmployeeRead:
@@ -196,6 +201,23 @@ def _apply_status_rules(employee: Employee) -> None:
         employee.dismissal_date = date.today()
 
 
+async def close_account(session: AsyncSession, actor: User | None, employee: Employee) -> None:
+    """Ishdan bo'shagan (yoki o'chirilgan) xodim tizimga kira olmaydi: hisob va sessiyalar yopiladi.
+
+    Qayta ishga olinsa, hisobni admin «Foydalanuvchilar» sahifasida o'zi yoqadi.
+    """
+    user = await session.get(User, employee.user_id) if employee.user_id else None
+    if user is None or not user.is_active:
+        return
+    if actor is not None:
+        if user.id == actor.id:
+            raise BadRequest("user.cannot_modify_self")
+        # Xodim kartasi orqali o'zidan yuqori hisobni (masalan, admin) o'chirib bo'lmasin
+        await guard_manage_user(session, actor, user)
+    user.is_active = False
+    await revoke_all(session, user.id)
+
+
 async def create_employee(
     session: AsyncSession, actor: User | None, data: EmployeeCreate
 ) -> Employee:
@@ -211,12 +233,18 @@ async def create_employee(
 
 
 async def update_employee(
-    session: AsyncSession, employee_id: int, data: EmployeeUpdate, *, partial: bool = True
+    session: AsyncSession,
+    actor: User | None,
+    employee_id: int,
+    data: EmployeeUpdate,
+    *,
+    partial: bool = True,
 ) -> Employee:
     """Xodimni tahrirlaydi. `partial=False` bo'lsa bo'sh qiymatlar e'tiborga olinmaydi (import)."""
     employee = await get_employee(session, employee_id)
     changes = data.model_dump(exclude_unset=partial, exclude_none=not partial)
     await _validate(session, changes, employee_id)
+    was_dismissed = employee.employment_status == EmploymentStatus.DISMISSED
     if "extra" in changes and changes["extra"] is None:
         changes["extra"] = {}
     apply_changes(
@@ -225,19 +253,13 @@ async def update_employee(
         required=("last_name", "first_name", "employment_status", "employee_number"),
     )
     _apply_status_rules(employee)
+    if employee.employment_status == EmploymentStatus.DISMISSED and not was_dismissed:
+        await close_account(session, actor, employee)
     return employee
 
 
 async def delete_employee(session: AsyncSession, actor: User, employee_id: int) -> None:
     """Xodimni o'chiradi (soft delete). Bog'langan hisob o'chiriladi (faolsizlantiriladi)."""
     employee = await get_employee(session, employee_id)
-    user = await session.get(User, employee.user_id) if employee.user_id else None
-    if user is not None:
-        if user.id == actor.id:
-            raise BadRequest("user.cannot_modify_self")
-        # Xodim kartasi orqali o'zidan yuqori hisobni (masalan, admin) o'chirib bo'lmasin
-        await guard_manage_user(session, actor, user)
+    await close_account(session, actor, employee)
     employee.deleted_at = utcnow()
-    if user is not None:
-        user.is_active = False
-        await revoke_all(session, user.id)

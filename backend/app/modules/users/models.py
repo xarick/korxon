@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import BigInteger, DateTime, ForeignKey, String, true
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base, TimestampMixin
@@ -44,6 +45,15 @@ class User(TimestampMixin, Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    # Ikki bosqichli kirish (TOTP). `totp_enabled_at` bo'sh bo'lsa — hali yoqilmagan
+    totp_secret: Mapped[str | None] = mapped_column(String(64))
+    totp_enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Oxirgi ishlatilgan kod vaqti: bitta kod ikki marta qabul qilinmaydi
+    totp_last_step: Mapped[int | None] = mapped_column(BigInteger)
+    totp_recovery_hashes: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default="[]"
+    )
+
     employee: Mapped["Employee | None"] = relationship(
         back_populates="user", lazy="selectin", foreign_keys="Employee.user_id"
     )
@@ -69,6 +79,11 @@ class User(TimestampMixin, Base):
     def employee_id(self) -> int | None:
         """Bog'langan xodim ID si."""
         return self.employee.id if self.employee else None
+
+    @property
+    def totp_enabled(self) -> bool:
+        """Ikki bosqichli kirish yoqilganmi."""
+        return self.totp_enabled_at is not None
 
     @property
     def telegram_linked(self) -> bool:

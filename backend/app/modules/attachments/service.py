@@ -15,13 +15,24 @@ from sqlalchemy.orm import joinedload
 from app.core.config import settings
 from app.core.database import utcnow
 from app.core.exceptions import BadRequest, Forbidden, NotFound
+from app.core.modules import Module
 from app.core.permissions import Perm
 from app.modules.attachments.models import Attachment, OwnerType
+from app.modules.organization.toggles import ensure_enabled
 from app.modules.users.models import User
 
 logger = logging.getLogger(__name__)
 
 MAX_FILES_PER_OWNER = 20
+OWNER_MODULES = {
+    OwnerType.TASK: Module.TASKS,
+    OwnerType.ANNOUNCEMENT: Module.ANNOUNCEMENTS,
+    OwnerType.REQUEST: Module.REQUESTS,
+    OwnerType.DOCUMENT: Module.DOCUMENTS,
+    OwnerType.ARTICLE: Module.KNOWLEDGE,
+    OwnerType.TICKET: Module.HELPDESK,
+    OwnerType.LESSON: Module.COURSES,
+}
 CHUNK = 1024 * 1024
 # Brauzerda xavfsiz ko'rsatiladigan turlar; qolganlari application/octet-stream bo'lib beriladi
 SAFE_TYPES = frozenset(
@@ -47,6 +58,7 @@ class Access:
 
 async def _access(session: AsyncSession, user: User, owner: OwnerType, owner_id: int) -> Access:
     """Egasining qoidalari. Ko'rinmaydigan obyekt — 404 (borligi ham bilinmasin)."""
+    await ensure_enabled(session, OWNER_MODULES[owner])
     if owner == OwnerType.TASK:
         from app.modules.tasks.service import TaskViewer, get_task
 
@@ -63,7 +75,7 @@ async def _access(session: AsyncSession, user: User, owner: OwnerType, owner_id:
         from app.modules.requests.models import RequestStatus
         from app.modules.requests.service import Viewer, _load
 
-        viewer = Viewer.of(user)
+        viewer = await Viewer.of(session, user)
         req = await _load(session, owner_id)
         if not viewer.can_view(req):
             raise NotFound()
@@ -71,6 +83,31 @@ async def _access(session: AsyncSession, user: User, owner: OwnerType, owner_id:
         pending = req.status == RequestStatus.PENDING
         upload = pending and (req.requester_id == user.id or viewer.can_decide(req))
         return Access(True, upload, viewer.manage)
+    if owner == OwnerType.DOCUMENT:
+        from app.modules.documents import service as documents
+        from app.modules.documents.models import DocumentStatus
+
+        doc = await documents.check_access(session, user, owner_id)
+        # Chiqarilgan hujjat ilovasi ham o'zgarmaydi: odamlar shu holati bilan tanishgan
+        manage = user.can(Perm.DOCUMENTS_MANAGE) and doc.status == DocumentStatus.DRAFT
+        return Access(True, manage, manage)
+    if owner == OwnerType.ARTICLE:
+        from app.modules.knowledge import service as knowledge
+
+        await knowledge.get(session, user, owner_id)
+        manage = user.can(Perm.KNOWLEDGE_MANAGE)
+        return Access(True, manage, manage)
+    if owner == OwnerType.TICKET:
+        from app.modules.helpdesk import service as helpdesk
+
+        can_upload, agent = await helpdesk.get_access(session, user, owner_id)
+        return Access(True, can_upload, agent)
+    if owner == OwnerType.LESSON:
+        from app.modules.courses import service as courses
+
+        await courses.lesson_access(session, user, owner_id)
+        manage = user.can(Perm.COURSES_MANAGE)
+        return Access(True, manage, manage)
     raise NotFound()
 
 
@@ -82,7 +119,7 @@ def _path(key: str) -> Path:
     return path
 
 
-def _clean_name(name: str | None) -> str:
+def clean_name(name: str | None) -> str:
     # Yo'l qismlari va boshqaruv belgilari olib tashlanadi
     base = PurePosixPath((name or "").replace("\\", "/")).name
     base = "".join(ch for ch in base if ch.isprintable()).strip()
@@ -120,7 +157,7 @@ async def upload(
     if (count or 0) >= MAX_FILES_PER_OWNER:
         raise BadRequest("attachment.too_many", max=MAX_FILES_PER_OWNER)
 
-    filename = _clean_name(file.filename)
+    filename = clean_name(file.filename)
     suffix = PurePosixPath(filename).suffix.lower()[:16]
     if suffix and not suffix[1:].isalnum():
         suffix = ""

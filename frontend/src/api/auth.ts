@@ -13,8 +13,8 @@ export async function loadMe(): Promise<Me> {
   return data
 }
 
-export async function login(loginValue: string, password: string) {
-  const { data } = await api.post<TokenResponse>('/auth/login', { login: loginValue, password })
+export async function login(loginValue: string, password: string, code?: string) {
+  const { data } = await api.post<TokenResponse>('/auth/login', { login: loginValue, password, code: code || null })
   useAuth.getState().setToken(data.access_token)
   await loadMe()
 }
@@ -62,6 +62,14 @@ export async function changeLanguage(language: Language) {
 
 export async function changePassword(current_password: string, new_password: string) {
   await api.post('/auth/change-password', { current_password, new_password })
+}
+
+export async function forgotPassword(loginValue: string) {
+  await api.post('/auth/forgot-password', { login: loginValue })
+}
+
+export async function resetPassword(token: string, new_password: string) {
+  await api.post('/auth/reset-password', { token, new_password })
 }
 
 export function useMeta() {

@@ -1,9 +1,10 @@
 import { lazy, Suspense, type ReactNode } from 'react'
 import { createBrowserRouter } from 'react-router'
 
-import { RequireAuth, RequirePermission } from '@/components/auth/Guards'
+import { RequireAuth, RequireModule, RequirePermission } from '@/components/auth/Guards'
 import { AppLayout } from '@/components/layout/AppLayout'
 import type { Permission } from '@/types/api'
+import type { ModuleCode } from '@/types/modules'
 import { PageLoader } from '@/components/ui'
 import LoginPage from '@/pages/LoginPage'
 
@@ -16,6 +17,9 @@ const StructurePage = lazy(() => import('@/pages/structure/StructurePage'))
 const OrganizationPage = lazy(() => import('@/pages/OrganizationPage'))
 const UsersPage = lazy(() => import('@/pages/UsersPage'))
 const ProfilePage = lazy(() => import('@/pages/ProfilePage'))
+const ForgotPasswordPage = lazy(() => import('@/pages/ForgotPasswordPage'))
+const ResetPasswordPage = lazy(() => import('@/pages/ResetPasswordPage'))
+const InterviewsPage = lazy(() => import('@/pages/candidates/InterviewsPage'))
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'))
 const AccessPage = lazy(() => import('@/pages/access/AccessPage'))
 const AnnouncementsPage = lazy(() => import('@/pages/announcements/AnnouncementsPage'))
@@ -33,21 +37,43 @@ const AuditPage = lazy(() => import('@/pages/AuditPage'))
 const AssetsPage = lazy(() => import('@/pages/assets/AssetsPage'))
 const AssetPage = lazy(() => import('@/pages/assets/AssetPage'))
 const AssetLabelsPage = lazy(() => import('@/pages/assets/AssetLabelsPage'))
+const DocumentsPage = lazy(() => import('@/pages/documents/DocumentsPage'))
+const OnboardingPage = lazy(() => import('@/pages/onboarding/OnboardingPage'))
+const KnowledgePage = lazy(() => import('@/pages/knowledge/KnowledgePage'))
+const ArticlePage = lazy(() => import('@/pages/knowledge/ArticlePage'))
+const ArticleEditorPage = lazy(() => import('@/pages/knowledge/ArticleEditorPage'))
+const HelpdeskPage = lazy(() => import('@/pages/helpdesk/HelpdeskPage'))
+const TicketPage = lazy(() => import('@/pages/helpdesk/TicketPage'))
+const CoursesPage = lazy(() => import('@/pages/courses/CoursesPage'))
+const CoursePage = lazy(() => import('@/pages/courses/CoursePage'))
+const ManageCoursePage = lazy(() => import('@/pages/courses/ManageCoursePage'))
+const VerifyPage = lazy(() => import('@/pages/courses/VerifyPage'))
+const WarehousePage = lazy(() => import('@/pages/warehouse/WarehousePage'))
+const ProductLabelsPage = lazy(() => import('@/pages/warehouse/ProductLabelsPage'))
 const ExamLayout = lazy(() => import('@/pages/exam/ExamLayout'))
 const ExamLoginPage = lazy(() => import('@/pages/exam/ExamLoginPage'))
 const ExamHomePage = lazy(() => import('@/pages/exam/ExamHomePage'))
 const ExamTakePage = lazy(() => import('@/pages/exam/ExamTakePage'))
 
 const guard = (perm: Permission, element: ReactNode) => <RequirePermission perm={perm}>{element}</RequirePermission>
+const mod = (module: ModuleCode, element: ReactNode) => <RequireModule module={module}>{element}</RequireModule>
 const lazyPage = (element: ReactNode) => <Suspense fallback={<PageLoader />}>{element}</Suspense>
 
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
+  { path: '/forgot-password', element: lazyPage(<ForgotPasswordPage />) },
+  { path: '/reset-password', element: lazyPage(<ResetPasswordPage />) },
   // Chop etish sahifasi — menyusiz
   {
     path: '/assets/labels',
     element: <RequireAuth>{guard('assets.manage', lazyPage(<AssetLabelsPage />))}</RequireAuth>,
   },
+  {
+    path: '/warehouse/labels',
+    element: <RequireAuth>{guard('warehouse.manage', lazyPage(<ProductLabelsPage />))}</RequireAuth>,
+  },
+  // Sertifikatdagi QR shu yerga olib keladi — kirish talab qilinmaydi
+  { path: '/verify/:code', element: lazyPage(<VerifyPage />) },
   // Nomzodlar uchun alohida interfeys (xodim sessiyasisiz)
   { path: '/exam/login', element: lazyPage(<ExamLoginPage />) },
   {
@@ -84,21 +110,35 @@ export const router = createBrowserRouter([
           </RequirePermission>
         ),
       },
-      { path: 'tasks', element: <TasksPage /> },
-      { path: 'announcements', element: <AnnouncementsPage /> },
-      { path: 'requests', element: <RequestsPage /> },
-      { path: 'bookings', element: <BookingsPage /> },
-      { path: 'attendance', element: <AttendancePage /> },
-      { path: 'assets', element: guard('assets.manage', <AssetsPage />) },
+      { path: 'tasks', element: mod('tasks', <TasksPage />) },
+      { path: 'announcements', element: mod('announcements', <AnnouncementsPage />) },
+      { path: 'requests', element: mod('requests', <RequestsPage />) },
+      { path: 'bookings', element: mod('bookings', <BookingsPage />) },
+      { path: 'attendance', element: mod('attendance', <AttendancePage />) },
+      { path: 'assets', element: mod('assets', guard('assets.manage', <AssetsPage />)) },
       // QR kod shu sahifaga olib keladi — istalgan xodim ko'ra oladi
-      { path: 'assets/:id', element: <AssetPage /> },
-      { path: 'tests', element: <MyTestsPage /> },
-      { path: 'tests/take/:id', element: <TakePage /> },
-      { path: 'tests/manage', element: guard('assessments.manage', <ManageTestsPage />) },
-      { path: 'tests/manage/:id', element: guard('assessments.manage', <AssessmentPage />) },
-      { path: 'candidates', element: guard('candidates.manage', <CandidatesPage />) },
-      { path: 'surveys', element: <SurveysPage /> },
-      { path: 'surveys/:id', element: <SurveyPage /> },
+      { path: 'assets/:id', element: mod('assets', <AssetPage />) },
+      { path: 'tests', element: mod('assessments', <MyTestsPage />) },
+      { path: 'tests/take/:id', element: mod('assessments', <TakePage />) },
+      { path: 'tests/manage', element: mod('assessments', guard('assessments.manage', <ManageTestsPage />)) },
+      { path: 'tests/manage/:id', element: mod('assessments', guard('assessments.manage', <AssessmentPage />)) },
+      { path: 'candidates', element: mod('candidates', guard('candidates.manage', <CandidatesPage />)) },
+      // Suhbat o'tkazuvchi istalgan xodim bo'lishi mumkin
+      { path: 'interviews', element: mod('candidates', <InterviewsPage />) },
+      { path: 'surveys', element: mod('surveys', <SurveysPage />) },
+      { path: 'surveys/:id', element: mod('surveys', <SurveyPage />) },
+      { path: 'documents', element: mod('documents', <DocumentsPage />) },
+      { path: 'onboarding', element: mod('onboarding', <OnboardingPage />) },
+      { path: 'knowledge', element: mod('knowledge', <KnowledgePage />) },
+      { path: 'knowledge/new', element: mod('knowledge', guard('knowledge.manage', <ArticleEditorPage />)) },
+      { path: 'knowledge/:id', element: mod('knowledge', <ArticlePage />) },
+      { path: 'knowledge/:id/edit', element: mod('knowledge', guard('knowledge.manage', <ArticleEditorPage />)) },
+      { path: 'helpdesk', element: mod('helpdesk', <HelpdeskPage />) },
+      { path: 'helpdesk/:id', element: mod('helpdesk', <TicketPage />) },
+      { path: 'courses', element: mod('courses', <CoursesPage />) },
+      { path: 'courses/:id', element: mod('courses', <CoursePage />) },
+      { path: 'courses/:id/manage', element: mod('courses', guard('courses.manage', <ManageCoursePage />)) },
+      { path: 'warehouse', element: mod('warehouse', guard('warehouse.manage', <WarehousePage />)) },
       { path: 'access', element: guard('access.manage', <AccessPage />) },
       { path: 'audit', element: guard('audit.read', <AuditPage />) },
       { path: 'structure', element: <StructurePage /> },

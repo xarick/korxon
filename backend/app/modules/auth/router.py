@@ -4,9 +4,11 @@ Access token javob tanasida qaytadi (frontend uni xotirada saqlaydi).
 Refresh token esa httpOnly cookie'da — JavaScript uni o'qiy olmaydi.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, Cookie, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Cookie, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,19 +16,28 @@ from app.core.config import settings
 from app.core.database import utcnow
 from app.core.deps import CurrentUser, SessionDep
 from app.core.exceptions import BadRequest, Unauthorized
-from app.core.ratelimit import employee_login_guard
+from app.core.ratelimit import employee_login_guard, reset_guard
 from app.core.security import create_access_token, hash_password, verify_password
 from app.modules.access.models import AccessRole
 from app.modules.audit import service as audit
-from app.modules.auth import service
+from app.modules.auth import account, service
 from app.modules.auth.schemas import (
     ChangePasswordRequest,
+    ForgotPasswordRequest,
     LoginRequest,
     MeResponse,
     MeUpdate,
+    RecoveryCodes,
+    ResetPasswordRequest,
+    SessionRead,
     TokenResponse,
+    TotpCode,
+    TotpDisable,
+    TotpSetup,
+    TotpSetupRequest,
 )
 from app.modules.users.models import User
+from app.modules.users.service import clear_totp
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -55,6 +66,19 @@ def _client(request: Request) -> tuple[str | None, str | None]:
     return request.headers.get("user-agent"), request.client.host if request.client else None
 
 
+@contextmanager
+def _limited(request: Request, user: User) -> Iterator[None]:
+    """Kirgan foydalanuvchining parol yoki kodni tanlab topishini cheklash."""
+    ip, key = _client(request)[1], f"#user:{user.id}"
+    employee_login_guard.check(ip, key)
+    try:
+        yield
+    except BadRequest:
+        employee_login_guard.failed(ip, key)
+        raise
+    employee_login_guard.succeeded(ip, key)
+
+
 async def _me(session: AsyncSession, user: User) -> MeResponse:
     role = await session.scalar(select(AccessRole).where(AccessRole.code == user.role))
     return MeResponse.model_validate(
@@ -77,7 +101,12 @@ async def login(data: LoginRequest, request: Request, response: Response, sessio
     employee_login_guard.check(ip, data.login)
     try:
         user = await service.authenticate(session, data.login, data.password)
-    except Unauthorized:
+        await account.check_second_factor(session, user, data.code)
+    except Unauthorized as exc:
+        if exc.code == "auth.totp_required":
+            # Parol to'g'ri, kod so'raladi: xato urinish emas. Hisoblagich ham tozalanmaydi,
+            # aks holda kodni cheksiz tanlab ko'rish mumkin bo'lardi
+            raise
         employee_login_guard.failed(ip, data.login)
         await audit.record(session, "login_failed", label=data.login[:255])
         await session.commit()
@@ -144,12 +173,9 @@ async def change_password(
 ):
     """Parolni almashtirish. Boshqa qurilmalardagi sessiyalar yopiladi."""
     # Ochiq qolgan sessiyadan joriy parolni tanlab topishning oldini olish
-    ip, key = _client(request)[1], f"#user:{user.id}"
-    employee_login_guard.check(ip, key)
-    if not verify_password(data.current_password, user.password_hash):
-        employee_login_guard.failed(ip, key)
-        raise BadRequest("auth.wrong_password")
-    employee_login_guard.succeeded(ip, key)
+    with _limited(request, user):
+        if not verify_password(data.current_password, user.password_hash):
+            raise BadRequest("auth.wrong_password")
     user.password_hash = hash_password(data.new_password)
     user.password_changed_at = utcnow()
     await service.revoke_all(session, user.id)
@@ -158,3 +184,79 @@ async def change_password(
     response = Response(status_code=204)
     _set_refresh_cookie(response, raw)
     return response
+
+
+# ── Parolni tiklash ──
+
+
+@router.post("/forgot-password", status_code=204)
+async def forgot_password(
+    data: ForgotPasswordRequest, request: Request, background: BackgroundTasks
+):
+    """Tiklash havolasini email yoki Telegram'ga yuborish. Javob har doim bir xil."""
+    ip = _client(request)[1]
+    reset_guard.check(ip, data.login)
+    reset_guard.failed(ip, data.login)  # har bir so'rov sanaladi
+    background.add_task(account.send_reset_link, data.login)
+
+
+@router.post("/reset-password", status_code=204)
+async def reset_password(data: ResetPasswordRequest, session: SessionDep):
+    """Havoladagi token bilan yangi parol qo'yish."""
+    user = await account.reset_password(session, data.token, data.new_password)
+    await audit.record(session, "password_reset", actor_id=user.id, actor_name=user.full_name)
+    await session.commit()
+
+
+# ── Ikki bosqichli kirish ──
+
+
+@router.post("/2fa/setup", response_model=TotpSetup)
+async def setup_totp(
+    data: TotpSetupRequest, request: Request, user: CurrentUser, session: SessionDep
+):
+    """QR kod va maxfiy kalit. `/2fa/enable` bilan tasdiqlanmaguncha yoqilmaydi."""
+    with _limited(request, user):
+        if not verify_password(data.password, user.password_hash):
+            raise BadRequest("auth.wrong_password")
+        result = await account.setup_totp(session, user)
+    await session.commit()
+    return result
+
+
+@router.post("/2fa/enable", response_model=RecoveryCodes)
+async def enable_totp(data: TotpCode, request: Request, user: CurrentUser, session: SessionDep):
+    """Ilovadagi kod bilan tasdiqlash. Tiklash kodlari faqat shu javobda ko'rinadi."""
+    with _limited(request, user):
+        codes = await account.enable_totp(session, user, data.code)
+    await session.commit()
+    return RecoveryCodes(codes=codes)
+
+
+@router.post("/2fa/disable", status_code=204)
+async def disable_totp(data: TotpDisable, request: Request, user: CurrentUser, session: SessionDep):
+    """O'chirish: parol va kod (yoki tiklash kodi) kerak."""
+    with _limited(request, user):
+        await account.confirm_disable(session, user, data.password, data.code)
+    clear_totp(user)
+    await session.commit()
+
+
+# ── Faol sessiyalar ──
+
+
+@router.get("/sessions", response_model=list[SessionRead])
+async def list_sessions(
+    user: CurrentUser,
+    session: SessionDep,
+    refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE)] = None,
+):
+    """Hisobga kirgan qurilmalar."""
+    return await account.list_sessions(session, user, refresh_token)
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+async def revoke_session(session_id: str, user: CurrentUser, session: SessionDep):
+    """Qurilmani chiqarib yuborish (access token muddati tugagach, ko'pi bilan 15 daqiqada)."""
+    await account.revoke_session(session, user, session_id)
+    await session.commit()

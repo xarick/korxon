@@ -15,15 +15,20 @@ from fastapi import (
     UploadFile,
 )
 
+from app.core import images
 from app.core.deps import CurrentUser, SessionDep, require
+from app.core.exceptions import Forbidden
 from app.core.i18n import request_lang
 from app.core.permissions import Perm
 from app.core.schemas import Page, PageParams, make_page, paginate
 from app.modules.employees import import_export, service
 from app.modules.employees.enums import EmploymentStatus, EmploymentType
+from app.modules.employees.models import Employee
 from app.modules.employees.schemas import EmployeeCreate, EmployeeRead, EmployeeUpdate, ImportReport
 from app.modules.employees.service import EmployeeFilters, SortField, Viewer
 from app.modules.notifications import service as notifications
+from app.modules.onboarding import service as onboarding
+from app.modules.onboarding.models import ProcessKind
 from app.modules.users.models import User
 
 router = APIRouter(prefix="/employees", tags=["employees"])
@@ -71,19 +76,28 @@ async def list_employees(
     f: EmployeeFilters = Depends(filters),
 ):
     """Xodimlar ro'yxati. Har bir xodim ruxsatga qarab to'liq yoki qisqa ko'rinishda qaytadi."""
-    viewer = Viewer.of(user)
+    viewer = await Viewer.of(session, user)
     items, total = await paginate(session, await service.list_query(session, f), params)
     return make_page([service.serialize(e, viewer) for e in items], total, params)
 
 
 @router.post("", response_model=EmployeeRead, status_code=201)
 async def create_employee(
-    data: EmployeeCreate, session: SessionDep, user: User = require(Perm.EMPLOYEES_WRITE)
+    data: EmployeeCreate,
+    session: SessionDep,
+    background: BackgroundTasks,
+    user: User = require(Perm.EMPLOYEES_WRITE),
 ):
-    """Yangi xodim qo'shish."""
+    """Yangi xodim qo'shish. Avtomatik onboarding shabloni bo'lsa, jarayon ham boshlanadi."""
     employee = await service.create_employee(session, user, data)
+    sent = []
+    if employee.employment_status in (EmploymentStatus.ACTIVE, EmploymentStatus.PROBATION):
+        sent = await onboarding.auto_start(session, user, employee, ProcessKind.ONBOARDING)
     await session.commit()
-    return service.serialize(await service.get_employee(session, employee.id), Viewer.of(user))
+    notifications.schedule_delivery(background, sent)
+    return service.serialize(
+        await service.get_employee(session, employee.id), await Viewer.of(session, user)
+    )
 
 
 @router.get("/import/template")
@@ -141,7 +155,9 @@ async def export_employees(
 @router.get("/{employee_id}", response_model=EmployeeRead)
 async def get_employee(employee_id: int, user: CurrentUser, session: SessionDep):
     """Xodim kartochkasi."""
-    return service.serialize(await service.get_employee(session, employee_id), Viewer.of(user))
+    return service.serialize(
+        await service.get_employee(session, employee_id), await Viewer.of(session, user)
+    )
 
 
 @router.patch("/{employee_id}", response_model=EmployeeRead)
@@ -149,12 +165,23 @@ async def update_employee(
     employee_id: int,
     data: EmployeeUpdate,
     session: SessionDep,
+    background: BackgroundTasks,
     user: User = require(Perm.EMPLOYEES_WRITE),
 ):
-    """Xodim ma'lumotlarini tahrirlash (faqat yuborilgan maydonlar o'zgaradi)."""
-    await service.update_employee(session, employee_id, data)
+    """Xodim ma'lumotlarini tahrirlash (faqat yuborilgan maydonlar o'zgaradi). Bo'shatilsa —
+    hisobi yopiladi va avtomatik offboarding shabloni bo'lsa, jarayon boshlanadi."""
+    before = (await service.get_employee(session, employee_id)).employment_status
+    employee = await service.update_employee(session, user, employee_id, data)
+    sent = []
+    if EmploymentStatus.DISMISSED == employee.employment_status != before:
+        await session.flush()
+        await onboarding.cancel_active(session, employee.id, ProcessKind.ONBOARDING)
+        sent = await onboarding.auto_start(session, user, employee, ProcessKind.OFFBOARDING)
     await session.commit()
-    return service.serialize(await service.get_employee(session, employee_id), Viewer.of(user))
+    notifications.schedule_delivery(background, sent)
+    return service.serialize(
+        await service.get_employee(session, employee_id), await Viewer.of(session, user)
+    )
 
 
 @router.delete("/{employee_id}", status_code=204)
@@ -163,5 +190,51 @@ async def delete_employee(
 ):
     """Xodimni o'chirish (arxivga). Bog'langan hisob faolsizlantiriladi."""
     await service.delete_employee(session, actor, employee_id)
+    await onboarding.cancel_active(session, employee_id, *ProcessKind)
     await session.commit()
     return Response(status_code=204)
+
+
+async def _photo_owner(session: SessionDep, user: User, employee_id: int) -> Employee:
+    """Rasmni HR yoki xodimning o'zi almashtiradi."""
+    employee = await service.get_employee(session, employee_id)
+    if not user.can(Perm.EMPLOYEES_WRITE) and employee.id != user.employee_id:
+        raise Forbidden()
+    return employee
+
+
+@router.put("/{employee_id}/photo", response_model=EmployeeRead)
+async def upload_photo(
+    employee_id: int,
+    user: CurrentUser,
+    session: SessionDep,
+    background: BackgroundTasks,
+    file: UploadFile = File(...),
+):
+    """Xodim rasmini yuklash (JPG, PNG, WebP)."""
+    employee = await _photo_owner(session, user, employee_id)
+    old, new = employee.photo_url, await images.save(file)
+    employee.photo_url = new
+    try:
+        await session.commit()
+    except BaseException:
+        images.remove(new)
+        raise
+    background.add_task(images.remove, old)
+    return service.serialize(
+        await service.get_employee(session, employee_id), await Viewer.of(session, user)
+    )
+
+
+@router.delete("/{employee_id}/photo", response_model=EmployeeRead)
+async def delete_photo(
+    employee_id: int, user: CurrentUser, session: SessionDep, background: BackgroundTasks
+):
+    """Rasmni o'chirish."""
+    employee = await _photo_owner(session, user, employee_id)
+    background.add_task(images.remove, employee.photo_url)
+    employee.photo_url = None
+    await session.commit()
+    return service.serialize(
+        await service.get_employee(session, employee_id), await Viewer.of(session, user)
+    )

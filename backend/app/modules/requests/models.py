@@ -10,7 +10,17 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Date, DateTime, ForeignKey, Numeric, SmallInteger, String, Text
+from sqlalchemy import (
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Numeric,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base, TimestampMixin, enum_column
@@ -79,7 +89,11 @@ class EmployeeRequest(TimestampMixin, Base):
     currency: Mapped[str | None] = mapped_column(String(3))
     reason: Mapped[str | None] = mapped_column(Text)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Bekor qilingan bo'lsa: kim va nega (tasdiqlangan arizani HR ham bekor qila oladi)
+    cancelled_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    cancel_reason: Mapped[str | None] = mapped_column(Text)
 
+    cancelled_by: Mapped["User | None"] = relationship(foreign_keys=[cancelled_by_id], lazy="raise")
     requester: Mapped["User"] = relationship(foreign_keys=[requester_id], lazy="raise")
     department: Mapped["Department | None"] = relationship(lazy="raise")
     approvals: Mapped[list["RequestApproval"]] = relationship(
@@ -118,3 +132,35 @@ class RequestApproval(Base):
     request: Mapped[EmployeeRequest] = relationship(back_populates="approvals", lazy="raise")
     approver: Mapped["User | None"] = relationship(foreign_keys=[approver_id], lazy="raise")
     decided_by: Mapped["User | None"] = relationship(foreign_keys=[decided_by_id], lazy="raise")
+
+
+class ApprovalDelegation(TimestampMixin, Base):
+    """O'rinbosar: rahbar yo'qligida uning bosqichidagi arizalarni hal qiladi."""
+
+    __tablename__ = "approval_delegations"
+    __table_args__ = (
+        CheckConstraint("user_id <> deputy_id", name="not_self"),
+        CheckConstraint("end_date >= start_date", name="period"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    deputy_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+
+    user: Mapped["User"] = relationship(foreign_keys=[user_id], lazy="raise")
+    deputy: Mapped["User"] = relationship(foreign_keys=[deputy_id], lazy="raise")
+
+
+class VacationAdjustment(TimestampMixin, Base):
+    """Xodimning shu yilgi ta'tiliga tuzatish: o'tgan yildan qolgan kunlar (manfiy ham bo'ladi)."""
+
+    __tablename__ = "vacation_adjustments"
+    __table_args__ = (UniqueConstraint("employee_id", "year", name="uq_vacation_adjustments_year"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"))
+    year: Mapped[int] = mapped_column(SmallInteger)
+    days: Mapped[int] = mapped_column(SmallInteger)
+    note: Mapped[str | None] = mapped_column(String(500))

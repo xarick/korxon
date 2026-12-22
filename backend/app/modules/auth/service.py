@@ -1,6 +1,7 @@
 """Login, refresh token aylanishi (rotation) va chiqish."""
 
-from datetime import timedelta
+import uuid
+from datetime import datetime, timedelta
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,13 +18,17 @@ from app.modules.users.models import User
 REUSE_GRACE = timedelta(seconds=30)
 
 
+async def find_by_login(session: AsyncSession, login: str) -> User | None:
+    """Email yoki telefon bo'yicha hisob."""
+    if "@" in login:
+        return await session.scalar(select(User).where(User.email == normalize_email(login)))
+    phone = normalize_phone(login)
+    return await session.scalar(select(User).where(User.phone == phone)) if phone else None
+
+
 async def authenticate(session: AsyncSession, login: str, password: str) -> User:
     """Email yoki telefon + parol bilan foydalanuvchini tekshiradi."""
-    if "@" in login:
-        stmt = select(User).where(User.email == normalize_email(login))
-    else:
-        stmt = select(User).where(User.phone == normalize_phone(login))
-    user = await session.scalar(stmt)
+    user = await find_by_login(session, login)
     if not verify_password(password, user.password_hash if user else None) or user is None:
         raise Unauthorized("auth.invalid_credentials")
     if not user.is_active:
@@ -32,13 +37,24 @@ async def authenticate(session: AsyncSession, login: str, password: str) -> User
 
 
 def issue_refresh_token(
-    session: AsyncSession, user: User, user_agent: str | None, ip: str | None
+    session: AsyncSession,
+    user: User,
+    user_agent: str | None,
+    ip: str | None,
+    *,
+    session_id: str | None = None,
+    started_at: datetime | None = None,
 ) -> str:
-    """Yangi refresh token yaratadi. Bazaga faqat hashi yoziladi."""
+    """Yangi refresh token yaratadi. Bazaga faqat hashi yoziladi.
+
+    `session_id` berilsa — mavjud sessiya davom etadi, aks holda yangi sessiya boshlanadi.
+    """
     raw = generate_token(48)
     session.add(
         RefreshToken(
             user_id=user.id,
+            session_id=session_id or uuid.uuid4().hex,
+            session_started_at=started_at or utcnow(),
             token_hash=hash_token(raw),
             expires_at=utcnow() + timedelta(days=settings.refresh_token_expire_days),
             user_agent=(user_agent or "")[:255] or None,
@@ -83,15 +99,26 @@ async def rotate(
         raise Unauthorized("auth.invalid_token")
     if token.rotated_at is None:
         token.rotated_at = now
-    return user, issue_refresh_token(session, user, user_agent, ip)
+    return user, issue_refresh_token(
+        session,
+        user,
+        user_agent,
+        ip,
+        session_id=token.session_id,
+        started_at=token.session_started_at,
+    )
 
 
 async def revoke(session: AsyncSession, raw: str | None) -> None:
-    """Bitta refresh tokenni bekor qiladi (logout)."""
+    """Joriy sessiyani bekor qiladi (logout)."""
     if not raw:
         return
+    current = select(RefreshToken.session_id).where(RefreshToken.token_hash == hash_token(raw))
     await session.execute(
         update(RefreshToken)
-        .where(RefreshToken.token_hash == hash_token(raw), RefreshToken.revoked_at.is_(None))
+        .where(
+            RefreshToken.session_id == current.scalar_subquery(),
+            RefreshToken.revoked_at.is_(None),
+        )
         .values(revoked_at=utcnow())
     )

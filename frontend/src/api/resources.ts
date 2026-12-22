@@ -2,6 +2,14 @@ import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/
 
 import { api } from '@/lib/api'
 import type {
+  Delegation,
+  EmployeeVacation,
+  LoginSession,
+  MyInterview,
+  Project,
+  ReminderSettings,
+  Vacancy,
+  VacancyStatus,
   Asset,
   AssetCategory,
   AssetDetail,
@@ -73,7 +81,7 @@ import type {
   User,
 } from '@/types/api'
 
-import { refresh, useApiQuery, useRemove, useSave } from './hooks'
+import { useAction, useApiQuery, useRemove, useSave } from './hooks'
 
 // ── Tashkilot tuzilmasi ──
 
@@ -133,6 +141,31 @@ export function useImportEmployees() {
   })
 }
 
+/** Rasm yuklash (`null` — o'chirish): xodim surati yoki tashkilot logotipi. */
+export const useSaveImage = (url: string, invalidate: QueryKey[]) =>
+  useAction((file: File | null) => {
+    if (!file) return api.delete(url)
+    const form = new FormData()
+    form.append('file', file)
+    return api.put(url, form)
+  }, invalidate)
+
+// ── Eslatmalar va hisob xavfsizligi ──
+
+export const useReminderSettings = () => useApiQuery<ReminderSettings>(['reminders'], '/reminders/settings')
+export const useSaveReminderSettings = () =>
+  useAction((data: ReminderSettings) => api.put('/reminders/settings', data), [['reminders']])
+
+export const useLoginSessions = () => useApiQuery<LoginSession[]>(['auth', 'sessions'], '/auth/sessions')
+export const useRevokeSession = () =>
+  useAction((id: string) => api.delete(`/auth/sessions/${id}`), [['auth', 'sessions']])
+export const useSetupTotp = () =>
+  useAction((password: string) => api.post<{ secret: string; qr: string }>('/auth/2fa/setup', { password }).then((r) => r.data), [])
+export const useEnableTotp = () =>
+  useAction((code: string) => api.post<{ codes: string[] }>('/auth/2fa/enable', { code }).then((r) => r.data), [['me']])
+export const useDisableTotp = () =>
+  useAction((data: { password: string; code: string }) => api.post('/auth/2fa/disable', data), [['me']])
+
 // ── Foydalanuvchilar ──
 
 export interface UserFilters {
@@ -144,22 +177,25 @@ export interface UserFilters {
 export const useUsers = (filters: UserFilters) => useApiQuery<Page<User>>(['users'], '/users', filters)
 export const useSaveUser = () => useSave<Record<string, unknown>, User>('/users', [['users'], ['employees']])
 
+export const useResetTotp = () => useAction((id: number) => api.post<User>(`/users/${id}/reset-2fa`), [['users']])
+
 /** Faol foydalanuvchilarni qidirish (ijrochi tanlash uchun). */
 export const useUserDirectory = (q: string, enabled = true) =>
   useApiQuery<DirectoryEntry[]>(['users', 'directory'], '/users/directory', { q, limit: 10 }, enabled)
 
 // ── Vazifalar ──
 
-export type TaskScope = 'all' | 'assigned' | 'created'
+export type TaskScope = 'all' | 'assigned' | 'created' | 'watching'
 
 export interface TaskFilters {
   scope?: TaskScope
   q?: string
   priority?: TaskPriority | ''
   department_id?: number | ''
+  project_id?: number | ''
 }
 
-const TASKS = [['tasks']]
+const TASKS = [['tasks'], ['projects']]
 
 export const useTasks = (filters: TaskFilters) => useApiQuery<Task[]>(['tasks', 'list'], '/tasks', filters)
 export const useTask = (id: number | null) =>
@@ -201,6 +237,21 @@ export function useDeleteComment(taskId: number) {
   })
 }
 
+export const useAddChecklistItem = (taskId: number) =>
+  useAction((text: string) => api.post(`/tasks/${taskId}/checklist`, { text }), TASKS)
+export const useSaveChecklistItem = (taskId: number) =>
+  useAction(
+    ({ id, ...data }: { id: number; is_done?: boolean; text?: string }) => api.patch(`/tasks/${taskId}/checklist/${id}`, data),
+    TASKS,
+  )
+export const useDeleteChecklistItem = (taskId: number) => useRemove(`/tasks/${taskId}/checklist`, TASKS)
+export const useUnwatchTask = () => useAction((id: number) => api.delete(`/tasks/${id}/watch`), [['tasks', 'list'], ['projects']])
+
+export const useProjects = (archived = false) =>
+  useApiQuery<{ items: Project[]; can_create: boolean }>(['projects'], '/projects', { archived })
+export const useSaveProject = () => useSave<Record<string, unknown>>('/projects', TASKS)
+export const useDeleteProject = () => useRemove('/projects', TASKS)
+
 // ── Dashboard va bildirishnomalar ──
 
 export const useDashboard = (enabled = true) =>
@@ -221,17 +272,6 @@ export const useNotifications = (open: boolean) =>
   useApiQuery<Page<Notification>>(['notifications', 'list'], '/notifications', { page_size: 10 }, open)
 
 /** Oddiy POST/PUT/DELETE amali, keyin ko'rsatilgan so'rovlar yangilanadi. */
-function useAction<In, Out = unknown>(
-  fn: (input: In) => Promise<Out>,
-  invalidate: QueryKey[],
-) {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: fn,
-    onSuccess: () => refresh(qc, invalidate),
-  })
-}
-
 // ── RBAC ──
 
 const ACCESS = [['access'], ['users'], ['me']]
@@ -310,9 +350,9 @@ export const useMyAssessments = () => useApiQuery<MyAssessment[]>(['testing', 'm
 
 // ── Nomzodlar ──
 
-const CANDIDATES = [['candidates'], ['assessments'], ['dashboard']]
+const CANDIDATES = [['candidates'], ['vacancies'], ['interviews'], ['assessments'], ['dashboard']]
 
-export const useCandidates = (params: { q?: string; status?: CandidateStatus | ''; page?: number }) =>
+export const useCandidates = (params: { q?: string; status?: CandidateStatus | ''; vacancy_id?: number | ''; page?: number }) =>
   useApiQuery<Page<Candidate>>(['candidates', 'list'], '/candidates', params)
 export const useCandidate = (id: number | null) =>
   useApiQuery<CandidateDetail>(['candidates', 'detail', id], `/candidates/${id}`, undefined, !!id)
@@ -324,6 +364,25 @@ export const useIssueAccess = (id: number) =>
     CANDIDATES,
   )
 export const useRevokeAccess = (id: number) => useAction(() => api.delete(`/candidates/${id}/access`), CANDIDATES)
+
+export const useHireCandidate = (id: number) =>
+  useAction((data: Record<string, unknown>) => api.post<CandidateDetail>(`/candidates/${id}/hire`, data).then((r) => r.data), [
+    ...CANDIDATES,
+    ...EMPLOYEES,
+  ])
+
+export const useVacancies = (status?: VacancyStatus) => useApiQuery<Vacancy[]>(['vacancies'], '/vacancies', { status })
+export const useSaveVacancy = () => useSave<Record<string, unknown>>('/vacancies', CANDIDATES)
+export const useDeleteVacancy = () => useRemove('/vacancies', CANDIDATES)
+
+export const useScheduleInterview = (candidateId: number) =>
+  useAction((data: Record<string, unknown>) => api.post(`/candidates/${candidateId}/interviews`, data), CANDIDATES)
+export const useUpdateInterview = () =>
+  useAction(({ id, data }: { id: number; data: Record<string, unknown> }) => api.patch(`/interviews/${id}`, data), CANDIDATES)
+export const useDeleteInterview = () => useRemove('/interviews', CANDIDATES)
+export const useMyInterviews = () => useApiQuery<MyInterview[]>(['interviews', 'mine'], '/interviews/mine')
+export const useInterviewFeedback = () =>
+  useAction(({ id, data }: { id: number; data: Record<string, unknown> }) => api.post(`/interviews/${id}/feedback`, data), CANDIDATES)
 
 // ── So'rovnomalar ──
 
@@ -373,7 +432,20 @@ export const useDecideRequest = (id: number) =>
     REQUESTS,
   )
 export const useCancelRequest = (id: number) =>
-  useAction(() => api.post<RequestDetail>(`/requests/${id}/cancel`).then((r) => r.data), REQUESTS)
+  useAction(
+    (reason: string | null) => api.post<RequestDetail>(`/requests/${id}/cancel`, { reason }).then((r) => r.data),
+    REQUESTS,
+  )
+
+export const useDelegations = () => useApiQuery<Delegation[]>(['requests', 'delegations'], '/requests/delegations')
+export const useCreateDelegation = () =>
+  useAction((data: { deputy_id: number; start_date: string; end_date: string }) => api.post('/requests/delegations', data), REQUESTS)
+export const useDeleteDelegation = () => useRemove('/requests/delegations', REQUESTS)
+
+export const useEmployeeVacation = (employeeId: number, year: number) =>
+  useApiQuery<EmployeeVacation>(['requests', 'balance', employeeId], `/requests/balance/${employeeId}`, { year })
+export const useSaveEmployeeVacation = (employeeId: number) =>
+  useAction((data: Record<string, unknown>) => api.put(`/requests/balance/${employeeId}`, data), REQUESTS)
 
 // ── Aktivlar ──
 

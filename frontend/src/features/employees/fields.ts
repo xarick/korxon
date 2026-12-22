@@ -36,7 +36,6 @@ export const SECTIONS: SectionDef[] = [
       { name: 'citizenship', private: true },
       { name: 'marital_status', type: 'enum', enumName: 'marital_status', private: true },
       { name: 'children_count', type: 'number', private: true },
-      { name: 'photo_url', wide: true },
     ],
   },
   {

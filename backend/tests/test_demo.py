@@ -36,6 +36,8 @@ async def test_seed_demo(client: AsyncClient, session: AsyncSession):
     assert me["announcements_unread"] >= 2
     assert [a["title"] for a in me["assessments"]] == ["Axborot xavfsizligi asoslari"]
     assert len(me["surveys"]) == 1
+    # Tanishilmagan qoidalar, onboarding bosqichlari va kurs
+    assert {t["kind"] for t in me["todos"]} == {"document", "onboarding", "course"}
     manager = await client.post(
         "/auth/login", json={"login": f"manager@{data.DEMO_DOMAIN}", "password": data.DEMO_PASSWORD}
     )

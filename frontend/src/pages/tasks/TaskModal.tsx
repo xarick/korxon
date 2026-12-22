@@ -1,29 +1,34 @@
-import { Send, Trash2 } from 'lucide-react'
+import { EyeOff, Send, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { Controller, useForm } from 'react-hook-form'
+import { Controller, useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { useAddComment, useDeleteComment, useDeleteTask, useMoveTask, useSaveTask, useTask } from '@/api/resources'
+import { useAddComment, useDeleteComment, useDeleteTask, useMoveTask, useProjects, useSaveTask, useTask, useUnwatchTask } from '@/api/resources'
 import { Avatar, Badge, Button, confirm, ErrorState, Field, Input, Modal, PageLoader, Select, Textarea } from '@/components/ui'
 import { DepartmentSelect } from '@/features/employees/selects'
 import { isOverdue, PRIORITY_TONE, STATUS_DOT, TASK_PRIORITIES, TASK_STATUSES } from '@/features/tasks/meta'
+import { MultiUserPicker } from '@/features/users/MultiUserPicker'
 import { UserPicker } from '@/features/users/UserPicker'
 import { errorMessage } from '@/lib/api'
 import { toPayload } from '@/lib/forms'
 import { cn, formatDate, formatDateTime } from '@/lib/utils'
 import { useAuth, useCan } from '@/stores/auth'
-import type { TaskDetail, TaskStatus } from '@/types/api'
+import type { TaskDetail, TaskStatus, UserMini } from '@/types/api'
 import { Attachments } from '@/features/attachments/Attachments'
+
+import { Checklist, TaskChecklist } from './Checklist'
 
 interface TaskModalProps {
   /** Mavjud vazifa; berilmasa — yangi vazifa yaratiladi */
   taskId: number | null
   initialStatus?: TaskStatus
+  /** Yangi vazifa shu loyihada ochiladi */
+  initialProject?: number
   onClose: () => void
 }
 
-export function TaskModal({ taskId, initialStatus = 'todo', onClose }: TaskModalProps) {
+export function TaskModal({ taskId, initialStatus = 'todo', initialProject, onClose }: TaskModalProps) {
   const { t } = useTranslation()
   const { data, isLoading, error, refetch } = useTask(taskId)
 
@@ -34,15 +39,30 @@ export function TaskModal({ taskId, initialStatus = 'todo', onClose }: TaskModal
       </Modal>
     )
   }
-  return <TaskEditor key={data?.id ?? 'new'} task={data} initialStatus={initialStatus} onClose={onClose} />
+  return <TaskEditor key={data?.id ?? 'new'} task={data} initialStatus={initialStatus} initialProject={initialProject} onClose={onClose} />
 }
 
-function TaskEditor({ task, initialStatus, onClose }: { task?: TaskDetail; initialStatus: TaskStatus; onClose: () => void }) {
+interface TaskEditorProps {
+  task?: TaskDetail
+  initialStatus: TaskStatus
+  initialProject?: number
+  onClose: () => void
+}
+
+function TaskEditor({ task, initialStatus, initialProject, onClose }: TaskEditorProps) {
   const { t } = useTranslation()
   const save = useSaveTask()
   const remove = useDeleteTask()
   const move = useMoveTask()
   const editable = !task || task.can_edit
+  const unwatch = useUnwatchTask()
+  const myId = useAuth((s) => s.me?.user.id)
+  const { data: projectList } = useProjects()
+  const projects = (projectList?.items ?? []).map(({ id, name }) => ({ id, name }))
+  // Arxivlangan yoki ko'rinmaydigan loyiha ham ro'yxatda tursin
+  if (task?.project && !projects.some((p) => p.id === task.project?.id)) projects.unshift(task.project)
+  const [watchers, setWatchers] = useState<UserMini[]>(task?.watchers ?? [])
+  const [steps, setSteps] = useState<string[]>([])
   const [assigneeName, setAssigneeName] = useState(task?.assignee?.full_name ?? null)
 
   const { register, handleSubmit, control, formState } = useForm({
@@ -53,13 +73,17 @@ function TaskEditor({ task, initialStatus, onClose }: { task?: TaskDetail; initi
       due_date: task?.due_date ?? '',
       assignee_id: task?.assignee?.id ?? null,
       department_id: String(task?.department?.id ?? ''),
+      project_id: String(task?.project?.id ?? initialProject ?? ''),
+      recurrence: task?.recurrence ?? '',
     },
   })
+  const [projectId, recurrence] = useWatch({ control, name: ['project_id', 'recurrence'] })
 
   const submit = handleSubmit(async (values) => {
-    const data = toPayload(values, ['department_id'])
+    const data = toPayload(values, ['department_id', 'project_id'])
+    data.watcher_ids = watchers.map((w) => w.id)
     // Yangi vazifada bo'lim tanlanmasa — server ijrochining bo'limini qo'yadi
-    if (!task) data.status = initialStatus
+    if (!task) Object.assign(data, { status: initialStatus, checklist: steps })
     try {
       await save.mutateAsync({ id: task?.id, data })
       toast.success(task ? t('common.saved') : t('tasks.created'))
@@ -68,6 +92,16 @@ function TaskEditor({ task, initialStatus, onClose }: { task?: TaskDetail; initi
       toast.error(errorMessage(e))
     }
   })
+
+  const stopWatching = async () => {
+    if (!task) return
+    try {
+      await unwatch.mutateAsync(task.id)
+      onClose()
+    } catch (e) {
+      toast.error(errorMessage(e))
+    }
+  }
 
   const changeStatus = async (status: TaskStatus) => {
     if (!task || status === task.status) return
@@ -109,6 +143,11 @@ function TaskEditor({ task, initialStatus, onClose }: { task?: TaskDetail; initi
               {t('common.delete')}
             </Button>
           )}
+          {task && !task.can_edit && task.watchers.some((w) => w.id === myId) && (
+            <Button variant="ghost" className="mr-auto" icon={<EyeOff className="size-4" />} loading={unwatch.isPending} onClick={stopWatching}>
+              {t('tasks.unwatch')}
+            </Button>
+          )}
           <Button variant="secondary" onClick={onClose}>
             {editable ? t('common.cancel') : t('common.close')}
           </Button>
@@ -128,6 +167,19 @@ function TaskEditor({ task, initialStatus, onClose }: { task?: TaskDetail; initi
           <Field label={t('tasks.fields.description')}>
             <Textarea {...register('description')} rows={5} disabled={!editable} placeholder={t('tasks.description_hint')} />
           </Field>
+          {task ? (
+            <TaskChecklist task={task} />
+          ) : (
+            <Checklist
+              editable
+              rows={steps.map((text, key) => ({ key, text, done: false }))}
+              onRemove={(row) => setSteps(steps.filter((_, i) => i !== row.key))}
+              onAdd={async (text) => {
+                setSteps([...steps, text])
+                return true
+              }}
+            />
+          )}
           {task && <Attachments owner="task" ownerId={task.id} className="border-t border-slate-100 pt-4" />}
           {task && <Comments task={task} />}
         </form>
@@ -172,10 +224,46 @@ function TaskEditor({ task, initialStatus, onClose }: { task?: TaskDetail; initi
             </Select>
           </Field>
           <Field label={t('tasks.fields.due_date')}>
-            <Input type="date" {...register('due_date')} disabled={!editable} />
+            <Input type="date" {...register('due_date', { validate: (v, all) => !all.recurrence || !!v })} disabled={!editable} />
           </Field>
+          <Field label={t('tasks.recurrence')} hint={recurrence ? t('tasks.recurrence_hint') : undefined} error={formState.errors.due_date && t('tasks.recurrence_needs_due')}>
+            <Select {...register('recurrence')} disabled={!editable}>
+              <option value="">{t('tasks.recurrences.none')}</option>
+              {(['daily', 'weekly', 'monthly'] as const).map((r) => (
+                <option key={r} value={r}>
+                  {t(`tasks.recurrences.${r}`)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {(projects.length > 0 || projectId) && (
+            <Field label={t('tasks.project')}>
+              {/* Loyihalar kechroq yuklanadi: qiymat yo'qolmasin uchun boshqariladigan select */}
+              <Controller
+                control={control}
+                name="project_id"
+                render={({ field }) => (
+                  <Select {...field} disabled={!editable}>
+                    <option value="">{t('common.not_selected')}</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              />
+            </Field>
+          )}
           <Field label={t('tasks.fields.department')} hint={task ? undefined : t('tasks.department_hint')}>
             <DepartmentSelect {...register('department_id')} disabled={!editable} />
+          </Field>
+          <Field label={t('tasks.watchers')} hint={editable ? t('tasks.watchers_hint') : undefined}>
+            {editable ? (
+              <MultiUserPicker value={watchers} onChange={setWatchers} />
+            ) : (
+              <p className="text-sm text-slate-700">{watchers.map((w) => w.full_name).join(', ') || '—'}</p>
+            )}
           </Field>
           {task && (
             <dl className="space-y-2 border-t border-slate-100 pt-4 text-xs text-slate-500">

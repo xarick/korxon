@@ -1,7 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Check, ClipboardCheck, Copy, KeyRound, Lock, Mail, Pencil, Phone, Plus, Trash2 } from 'lucide-react'
+import { Check, ClipboardCheck, Copy, KeyRound, Lock, Mail, Pencil, Phone, Plus, Trash2, UserPlus } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
 import { toast } from 'sonner'
 
 import { useAssessments, useCandidate, useDeleteCandidate, useIssueAccess, useRevokeAccess, useSaveCandidate } from '@/api/resources'
@@ -10,9 +11,12 @@ import { AttemptsTable } from '@/features/assessments/AttemptsTable'
 import { ReviewModal } from '@/features/assessments/ReviewModal'
 import { api, errorMessage } from '@/lib/api'
 import { formatDateTime } from '@/lib/utils'
+import { useCan } from '@/stores/auth'
 import type { AccessCredentials, CandidateDetail, CandidateStatus } from '@/types/api'
 
 import { CandidateForm } from './CandidateForm'
+import { HireModal } from './HireModal'
+import { Interviews } from './Interviews'
 import { CANDIDATE_STATUSES, CANDIDATE_TONE } from './meta'
 
 export function CandidateModal({ id, onClose }: { id: number; onClose: () => void }) {
@@ -35,6 +39,8 @@ function Body({ c, onClose }: { c: CandidateDetail; onClose: () => void }) {
   const { data: published = [] } = useAssessments({ status: 'published' })
   const [days, setDays] = useState('7')
   const [creds, setCreds] = useState<AccessCredentials | null>(null)
+  const can = useCan()
+  const [hiring, setHiring] = useState(false)
   const [editing, setEditing] = useState(false)
   const [review, setReview] = useState<number | null>(null)
   const [adding, setAdding] = useState('')
@@ -89,11 +95,18 @@ function Body({ c, onClose }: { c: CandidateDetail; onClose: () => void }) {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
         <Badge tone={CANDIDATE_TONE[c.status]}>{t(`candidates.status.${c.status}`)}</Badge>
-        {c.position_title && <span className="text-sm text-slate-600">{c.position_title}</span>}
+        {(c.vacancy || c.position_title) && <span className="text-sm text-slate-600">{c.vacancy?.title ?? c.position_title}</span>}
         {c.phone && <a href={`tel:${c.phone}`} className="inline-flex items-center gap-1 text-sm text-slate-600 hover:text-brand-700"><Phone className="size-3.5" />{c.phone}</a>}
         {c.email && <a href={`mailto:${c.email}`} className="inline-flex items-center gap-1 text-sm text-slate-600 hover:text-brand-700"><Mail className="size-3.5" />{c.email}</a>}
         <div className="ml-auto flex items-center gap-1">
-          <Select className="h-8 w-auto py-0 text-sm" value={c.status} onChange={(e) => setStatus(e.target.value as CandidateStatus)} aria-label={t('common.status')}>
+          {c.employee_id ? (
+            <Link to={`/employees/${c.employee_id}`} className="px-2 text-sm font-medium text-brand-700 hover:underline">{t('candidates.employee_card')}</Link>
+          ) : (
+            can('employees.write') && c.status !== 'rejected' && (
+              <Button size="sm" icon={<UserPlus className="size-4" />} onClick={() => setHiring(true)}>{t('candidates.hire')}</Button>
+            )
+          )}
+          <Select className="h-8 w-auto py-0 text-sm" value={c.status} disabled={!!c.employee_id} onChange={(e) => setStatus(e.target.value as CandidateStatus)} aria-label={t('common.status')}>
             {CANDIDATE_STATUSES.map((s) => <option key={s} value={s}>{t(`candidates.status.${s}`)}</option>)}
           </Select>
           <Button variant="ghost" size="icon" onClick={() => setEditing(true)} aria-label={t('common.edit')}><Pencil className="size-4" /></Button>
@@ -101,6 +114,8 @@ function Body({ c, onClose }: { c: CandidateDetail; onClose: () => void }) {
         </div>
       </div>
       {c.notes && <p className="rounded-lg bg-slate-50 p-3 text-sm whitespace-pre-wrap text-slate-700">{c.notes}</p>}
+
+      <Interviews candidate={c} closed={closed} />
 
       <Card className="p-4">
         <div className="flex flex-wrap items-center gap-3">
@@ -169,6 +184,7 @@ function Body({ c, onClose }: { c: CandidateDetail; onClose: () => void }) {
       )}
 
       {creds && <CredentialsModal creds={creds} name={c.full_name} onClose={() => setCreds(null)} />}
+      {hiring && <HireModal candidate={c} onClose={() => setHiring(false)} />}
       {editing && <CandidateForm candidate={c} onClose={() => setEditing(false)} />}
       {review && <ReviewModal attemptId={review} onClose={() => setReview(null)} />}
     </div>

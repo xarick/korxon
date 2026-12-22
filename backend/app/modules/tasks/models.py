@@ -1,10 +1,22 @@
-"""Vazifalar (Kanban doska) va ularga izohlar."""
+"""Loyihalar, vazifalar (Kanban doska), checklist, kuzatuvchilar va izohlar."""
 
 from datetime import date, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Date, DateTime, Float, ForeignKey, String, Text, func
+from sqlalchemy import (
+    Column,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    SmallInteger,
+    String,
+    Table,
+    Text,
+    false,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base, TimestampMixin, enum_column, utcnow
@@ -28,6 +40,48 @@ class TaskPriority(StrEnum):
     MEDIUM = "medium"
     HIGH = "high"
     URGENT = "urgent"
+
+
+class Recurrence(StrEnum):
+    """Takrorlanish: vazifa bajarilgach keyingisi avtomatik yaratiladi."""
+
+    DAILY = "daily"
+    WEEKLY = "weekly"
+    MONTHLY = "monthly"
+
+
+project_members = Table(
+    "project_members",
+    Base.metadata,
+    Column("project_id", ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True),
+    Column("user_id", ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True),
+)
+
+task_watchers = Table(
+    "task_watchers",
+    Base.metadata,
+    Column("task_id", ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True),
+    Column("user_id", ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True),
+)
+
+
+class Project(TimestampMixin, Base):
+    """Loyiha: a'zolari undagi barcha vazifalarni ko'radi, egasi — tahrirlaydi."""
+
+    __tablename__ = "projects"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text)
+    owner_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    is_archived: Mapped[bool] = mapped_column(default=False, server_default=false())
+
+    owner: Mapped["User | None"] = relationship(foreign_keys=[owner_id], lazy="raise")
+    members: Mapped[list["User"]] = relationship(
+        secondary=project_members, order_by="User.full_name", lazy="raise"
+    )
 
 
 class Task(TimestampMixin, Base):
@@ -59,6 +113,12 @@ class Task(TimestampMixin, Base):
     department_id: Mapped[int | None] = mapped_column(
         ForeignKey("departments.id", ondelete="SET NULL"), index=True
     )
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="SET NULL"), index=True
+    )
+    recurrence: Mapped[Recurrence | None] = mapped_column(enum_column(Recurrence))
+    # Oylik takrorda asl kun: 31-yanvar → 28-fevral → 31-mart
+    recurrence_day: Mapped[int | None] = mapped_column(SmallInteger)
     # Ustun ichidagi tartib: ikki kartochka orasiga qo'yilganda o'rtacha qiymat olinadi
     sort_order: Mapped[float] = mapped_column(Float, default=0, server_default="0")
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -66,6 +126,21 @@ class Task(TimestampMixin, Base):
     creator: Mapped["User | None"] = relationship(foreign_keys=[creator_id], lazy="raise")
     assignee: Mapped["User | None"] = relationship(foreign_keys=[assignee_id], lazy="raise")
     department: Mapped["Department | None"] = relationship(lazy="raise")
+    project: Mapped["Project | None"] = relationship(lazy="raise")
+    watchers: Mapped[list["User"]] = relationship(
+        secondary=task_watchers, order_by="User.full_name", lazy="raise"
+    )
+
+
+class ChecklistItem(Base):
+    """Vazifa ichidagi kichik qadam."""
+
+    __tablename__ = "task_checklist_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
+    text: Mapped[str] = mapped_column(String(500))
+    is_done: Mapped[bool] = mapped_column(default=False, server_default=false())
 
 
 class TaskComment(Base):

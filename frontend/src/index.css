@@ -30,3 +30,55 @@
     cursor: pointer;
   }
 }
+
+/* Maqola va dars matni (Markdown) */
+@layer components {
+  .markdown {
+    @apply text-[15px] leading-relaxed break-words text-slate-800;
+  }
+  .markdown > * + * {
+    @apply mt-3;
+  }
+  .markdown :is(h1, h2, h3, h4) {
+    @apply mt-6 font-semibold text-slate-900 first:mt-0;
+  }
+  .markdown h1 {
+    @apply text-xl;
+  }
+  .markdown h2 {
+    @apply text-lg;
+  }
+  .markdown a {
+    @apply text-brand-700 underline;
+  }
+  .markdown ul {
+    @apply list-disc space-y-1 pl-6;
+  }
+  .markdown ol {
+    @apply list-decimal space-y-1 pl-6;
+  }
+  .markdown blockquote {
+    @apply border-l-4 border-brand-200 bg-brand-50/50 px-4 py-2 text-slate-700;
+  }
+  .markdown code {
+    @apply rounded bg-slate-100 px-1 py-0.5 font-mono text-[13px];
+  }
+  .markdown pre {
+    @apply overflow-x-auto rounded-lg bg-slate-900 p-4 text-slate-100;
+  }
+  .markdown pre code {
+    @apply bg-transparent p-0;
+  }
+  .markdown table {
+    @apply w-full border-collapse text-sm;
+  }
+  .markdown :is(th, td) {
+    @apply border border-slate-200 px-3 py-2 text-left;
+  }
+  .markdown th {
+    @apply bg-slate-50 font-semibold;
+  }
+  .markdown img {
+    @apply max-w-full rounded-lg;
+  }
+}
